@@ -15,6 +15,7 @@ import { getDashboardUser } from '@/lib/dashboard-access';
 import { canViewRoxyDashboard } from '@/lib/dashboard-policy';
 import { sharedDashboardItems } from '@/lib/dashboard-navigation';
 import { ProductDrafts } from '@/modules/kanban/ProductDrafts';
+import { canReviewLosses } from '@/modules/loss-review/permissions';
 
 export default async function DashboardLayout({
   children,
@@ -26,7 +27,7 @@ export default async function DashboardLayout({
 
   const accessibleModules = await getAccessibleModules(session.user.id);
   const currentUser = await getDashboardUser();
-  const dashboardItems = sharedDashboardItems(canViewRoxyDashboard(currentUser, process.env.ROXY_DASHBOARD_USER_ID), accessibleModules.some(module => module.slug === 'quote-tracker'));
+  const dashboardItems = sharedDashboardItems(canViewRoxyDashboard(currentUser, process.env.ROXY_DASHBOARD_USER_ID), accessibleModules.some(module => module.slug === 'quote-tracker'), canReviewLosses(currentUser));
   const {
     primaryModules,
     leadIntakeItems,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add RG-410's admin-only Loss review queue and evidence detail using the Work Orders layout. Keep suggestions separate from saved staff decisions; require explicit Confirm, Correct or Keep Unknown and retain decision history with stale-save and retry protection. Add dedicated saved-snapshot/revision storage. Deployment, real-data import, reminders and ServiceM8 changes remain held.
+
 - Explain abbreviated materials on hover using the established product names while retaining their compact table labels. Support older unit-count lists, mark unspecified items clearly, and search the expanded names without altering billing descriptions or publication data.
 
 - Handle older Kanban job-level snapshots containing combined abbreviated material lists. Show each original abbreviation as its own preview control while retaining full billing descriptions and source publication identities unchanged.

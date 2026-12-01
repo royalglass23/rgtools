@@ -10,6 +10,7 @@ export default defineConfig({
     './packages/db/src/schema-ps-generator.ts',
     './packages/db/src/schema-quote-movement.ts',
     './packages/db/src/schema-workorders.ts',
+    './packages/db/src/schema-loss-review.ts',
   ],
   out: './drizzle/migrations',
   dialect: 'postgresql',

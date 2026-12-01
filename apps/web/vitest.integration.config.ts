@@ -13,6 +13,7 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      { find: '@rgtools/db/schema-loss-review', replacement: path.resolve(__dirname, '../../packages/db/src/schema-loss-review.ts') },
       {
         find: "@rgtools/db/schema-leads",
         replacement: path.resolve(
