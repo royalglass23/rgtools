@@ -2,7 +2,9 @@ import Link from 'next/link'
 import { PageHeader, DataPanel, TableShell, FeedbackState } from '@/components/precision-ui/PrecisionUI'
 import { PaginationBar } from '@/components/pagination/PaginationBar'
 import type { LossReviewCase } from './domain'
+import type { Board6PublicationMeta } from '@/modules/kanban/board6-publication'
 import { BOARD6_COLUMNS } from './board6'
+import { LossReviewSourceRefresh } from './LossReviewSourceRefresh'
 import styles from './LossReview.module.css'
 
 type Params = Record<string, string | string[] | undefined>
@@ -45,8 +47,9 @@ function reviewedTime(value: string) {
     : value
 }
 
-export function LossReviewList({ rows, searchParams = {}, loadFailed = false }: {
+export function LossReviewList({ rows, searchParams = {}, loadFailed = false, source = null, readSourceVersion }: {
   rows: LossReviewCase[]; searchParams?: Params; loadFailed?: boolean;
+  source?: Board6PublicationMeta | null; readSourceVersion?: () => Promise<string | null>;
 }) {
   const query = parseLossReviewQuery(searchParams)
   const filtered = rows.filter(row => (!query.q || [row.jobNumber, row.customer, row.site, row.board6?.cells[1], row.board6?.cells[2]]
@@ -63,8 +66,18 @@ export function LossReviewList({ rows, searchParams = {}, loadFailed = false }: 
     <PageHeader title="Loss review" />
     <div className={styles.source}>
       <p>Reminders on hold</p>
-      {sources.length > 0 && <p>Saved source as of {sources.join(' · ')}</p>}
-      {boardSources.length > 0 && <p>Saved Board 6 as of {boardSources.join(' · ')}</p>}
+      {source ? <>
+        <p>Publisher: Kanban bot · Board 6</p>
+        <p>Source cutoff: {source.sourceAsOf} · Board date: {source.boardDate}</p>
+        <p>Generated: {reviewedTime(source.generatedAt)} NZ time · Received: {reviewedTime(source.receivedAt)} NZ time</p>
+        <p>Coverage: {source.coverage}</p>
+        <p>Stored publication: {source.publicationId}</p>
+      </> : <>
+        {!loadFailed && <p>No Kanban Board 6 publication received yet.</p>}
+        {sources.length > 0 && <p>Saved source as of {sources.join(' · ')}</p>}
+        {boardSources.length > 0 && <p>Saved Board 6 as of {boardSources.join(' · ')}</p>}
+      </>}
+      {readSourceVersion && <LossReviewSourceRefresh publicationId={source?.publicationId ?? null} readVersion={readSourceVersion} />}
       <p>Lost on, value, effort and contact counts are saved Board 6 observations. They do not confirm a loss reason.</p>
       <p>Review decisions stay in RGTools. ServiceM8 and reminders are unchanged.</p>
     </div>
@@ -93,13 +106,14 @@ export function LossReviewList({ rows, searchParams = {}, loadFailed = false }: 
           <td>
             {row.board6?.cells[9] && <div className={styles.reasonBlock}><strong>Board 6</strong><div>{row.board6.cells[9]}</div></div>}
             <div>{row.reviewState}</div><div className={styles.secondary}>Outcome: {savedOutcome(row)}</div>
+            {row.inLatestPublication === false && <div className={styles.secondary}>Outside latest Kanban publication — history retained</div>}
             {row.needsRereview && <div className={styles.secondary}>New evidence needs review</div>}
             {row.decision && <div className={styles.secondary}>{row.decision.reviewerName} · {reviewedTime(row.decision.reviewedAt)} NZ time</div>}
             <Link href={`${BASE_PATH}/${row.jobUuid}?${lossReviewQueryString(current)}`}>Review {row.jobNumber}</Link>
           </td>
         </tr>)}</tbody>
       </table></TableShell>
-      {!loadFailed && filtered.length === 0 && <FeedbackState tone="empty">{rows.length === 0 ? 'No saved loss-review data has been imported.' : 'No jobs match these filters.'}</FeedbackState>}
+      {!loadFailed && filtered.length === 0 && <FeedbackState tone="empty">{rows.length === 0 ? 'No loss-review cases have been received yet.' : 'No jobs match these filters.'}</FeedbackState>}
       <PaginationBar count={`${filtered.length} job${filtered.length === 1 ? '' : 's'}`} page={page} pageCount={pageCount} label="Loss review pages"
         previous={page > 1 ? <Link href={href({ page: String(page - 1) })}>Previous</Link> : <span aria-disabled="true">Previous</span>}
         next={page < pageCount ? <Link href={href({ page: String(page + 1) })}>Next</Link> : <span aria-disabled="true">Next</span>}

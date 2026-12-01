@@ -1,4 +1,5 @@
-import { index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { users } from './schema'
 
 export const lossReviewSnapshots = pgTable('loss_review_snapshots', {
@@ -12,9 +13,10 @@ export const lossReviewSnapshots = pgTable('loss_review_snapshots', {
   generatedAt: text('generated_at'),
   sourceReference: text('source_reference').notNull(),
   coverage: text('coverage').notNull(),
-  importedBy: uuid('imported_by').notNull().references(() => users.id),
+  importedBy: uuid('imported_by').references(() => users.id),
+  sourceKind: text('source_kind').$type<'manual-import' | 'kanban-bot'>().default('manual-import').notNull(),
   importedAt: timestamp('imported_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, table => [check('loss_review_snapshots_source_actor_check', sql`(${table.sourceKind} = 'manual-import' AND ${table.importedBy} IS NOT NULL) OR (${table.sourceKind} = 'kanban-bot' AND ${table.importedBy} IS NULL)`)])
 
 export const lossReviewCases = pgTable('loss_review_cases', {
   jobUuid: uuid('job_uuid').primaryKey(),

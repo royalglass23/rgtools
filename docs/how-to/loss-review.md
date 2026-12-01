@@ -2,11 +2,14 @@
 
 Loss review follows the Work Orders table layout and is initially restricted to current
 administrators. Open **Dashboard → Loss review**. This implementation is local and pending
-deployment; real-data import, reminders and ServiceM8 changes remain held.
+activation of the automatic Kanban feed; deployment, real-data publication/import,
+reminders and ServiceM8 changes remain held.
 
-The queue contains saved cases only. Search a job/customer/site, filter review state or
+The queue reads accepted Kanban Board 6 publications. Existing saved review cases remain
+available, including jobs outside the newest feed. Source cutoff, received time and
+coverage show which publication you are reviewing. Search a job/customer/site, filter review state or
 outcome, and use the familiar page-size/Previous/Next controls. Opening Review and returning
-retains the list filters. An empty queue means no saved cases have been imported; it does
+retains the list filters. An empty queue means no cases have reached this screen; it does
 not mean Royal Glass has no losses.
 
 The table follows Kanban Board 6 in this order: **Job#, Customer, Address, Value, Lost on,
@@ -37,7 +40,9 @@ human-confirmed by their import.
 
 Cancel makes no change. The system records the actual signed-in reviewer and save time.
 If another reviewer or imported snapshot changes the case, a stale save is rejected and
-your draft stays visible. Compare the current case before opening a fresh review. Retrying
+your draft stays visible. The screen checks for newer accepted publications while visible;
+an open edit/preview is retained and shows an update notice instead of refreshing your draft.
+Compare the current case before opening a fresh review. Retrying
 an unchanged save does not add another decision.
 
 Choose one client reason: Price / budget; Chose another supplier; Lead time / availability;

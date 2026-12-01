@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { BOARD6_COLUMNS, type Board6Display } from './board6'
-import { EVIDENCE_BASES, OUTCOMES, UUID, isRecord, legacyReviewValues, validEvidenceDate, LossReviewError, type LossEvidence, type LossReviewValues } from './domain'
+import { EVIDENCE_BASES, OUTCOMES, UUID, emptyReviewValues, isRecord, legacyReviewValues, validEvidenceDate, LossReviewError, type LossEvidence, type LossReviewValues } from './domain'
 
 export interface SavedPacketMetadata { sourceReference: string; coverage: string; generatedAt?: string | null }
 export interface NormalizedLossCase {
@@ -91,15 +91,24 @@ function supportedStatement(source: LossEvidence) {
 function savedSuggestion(raw: unknown, evidence: LossEvidence[], jobNumber: string): LossReviewValues | null {
   if (!isRecord(raw) || (raw.jobNumber !== undefined && raw.jobNumber !== jobNumber)) throw new LossReviewError('Each saved suggestion must belong to its mapped job.')
   if (raw.outcome === 'Unknown') return null
-  const matches = evidence.map(supportedStatement)
-  if (!matches.length || matches.some(item => !item || JSON.stringify(item) !== JSON.stringify(matches[0]))) return null
+  const supported = suggestionFromEvidence(evidence)
+  if (!supported) return null
   if (!OUTCOMES.includes(raw.outcome as typeof OUTCOMES[number]) || !EVIDENCE_BASES.includes(raw.evidenceBasis as typeof EVIDENCE_BASES[number])) return null
-  const supported = matches[0]!
   if (raw.outcome !== supported.outcome || raw.clientReason !== supported.clientReason || raw.internalReason !== supported.internalReason) return null
-  const expectedBasis = evidence.every(source => source.basis === evidence[0].basis) ? evidence[0].basis : 'Staff-relayed'
-  if (raw.evidenceBasis !== expectedBasis || raw.explanation !== evidence.map(source => source.text).join('\n') || raw.sourceAndDate !== evidence.map(source => `${source.sourceId} / ${source.evidenceDate}`).join('; ')) return null
+  if (raw.evidenceBasis !== supported.evidenceBasis || raw.explanation !== supported.explanation || raw.sourceAndDate !== supported.sourceAndDate) return null
   if (raw.nextCheck !== null && raw.nextCheck !== undefined && !validEvidenceDate(raw.nextCheck)) return null
   return { ...legacyReviewValues(raw), reviewerAndDate: '' }
+}
+
+/** The existing conservative whole-statement matcher; never authenticates evidence. */
+export function suggestionFromEvidence(evidence: LossEvidence[]): LossReviewValues | null {
+  const matches = evidence.map(supportedStatement)
+  if (!matches.length || matches.some(item => !item || JSON.stringify(item) !== JSON.stringify(matches[0]))) return null
+  const match = matches[0]!
+  return { ...emptyReviewValues(), outcome: match.outcome as LossReviewValues['outcome'], clientReason: match.clientReason,
+    internalReason: match.internalReason, explanation: evidence.map(source => source.text).join('\n'),
+    evidenceBasis: evidence.every(source => source.basis === evidence[0].basis) ? evidence[0].basis as LossReviewValues['evidenceBasis'] : 'Staff-relayed',
+    sourceAndDate: evidence.map(source => `${source.sourceId} / ${source.evidenceDate}`).join('; ') }
 }
 
 export function parseSavedPacket(rawPacket: unknown, rawMapping: unknown, metadata: SavedPacketMetadata): NormalizedLossPacket {

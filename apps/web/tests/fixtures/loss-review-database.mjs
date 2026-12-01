@@ -92,11 +92,11 @@ async function run(owner, mode) {
     socket.pipe(stream).pipe(socket)
   })
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(bridgePort, '127.0.0.1', resolve) })
-  const childEnv = { ...environment, __NEXT_PROCESSED_ENV: 'true', NEXT_TELEMETRY_DISABLED: '1', WS_NO_BUFFER_UTIL: '1', WS_NO_UTF_8_VALIDATE: '1', DATABASE_URL: url, DATABASE_WS_PROXY: `127.0.0.1:${bridgePort}`, RG410_TEST_DATABASE_URL: url, RG410_TEST_DATABASE_SENTINEL: owner.sentinel, AUTH_SECRET: randomBytes(32).toString('hex'), AUTH_URL: 'http://127.0.0.1:3060', AUTH_TRUST_HOST: 'true' }
+  const childEnv = { ...environment, __NEXT_PROCESSED_ENV: 'true', NEXT_TELEMETRY_DISABLED: '1', WS_NO_BUFFER_UTIL: '1', WS_NO_UTF_8_VALIDATE: '1', DATABASE_URL: url, DATABASE_WS_PROXY: `127.0.0.1:${bridgePort}`, RG410_TEST_DATABASE_URL: url, RG410_TEST_DATABASE_SENTINEL: owner.sentinel, AUTH_SECRET: randomBytes(32).toString('hex'), AUTH_URL: 'http://127.0.0.1:3060', AUTH_TRUST_HOST: 'true', KANBAN_PUBLISH_SECRET: randomBytes(32).toString('hex'), KANBAN_BOT_WEBHOOK_SECRET: randomBytes(32).toString('hex') }
   const args = mode === 'build'
     ? ['node_modules/next/dist/bin/next', 'build', '--webpack']
-    : mode === 'http'
-      ? [path.join(root, 'node_modules/tsx/dist/cli.mjs'), 'tests/fixtures/loss-review-http.ts']
+    : ['http', 'http-kanban'].includes(mode)
+      ? [path.join(root, 'node_modules/tsx/dist/cli.mjs'), mode === 'http-kanban' ? 'tests/fixtures/board6-publication-http.ts' : 'tests/fixtures/loss-review-http.ts']
     : ['../../node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.loss-review.config.ts', '--maxWorkers=1']
   try {
     const code = await new Promise((resolve, reject) => {
@@ -111,9 +111,9 @@ async function run(owner, mode) {
 }
 const mode = process.argv[2]
 if (mode === 'stop') stop()
-else if (['prepare', 'test', 'build', 'http'].includes(mode)) {
+else if (['prepare', 'test', 'build', 'http', 'http-kanban'].includes(mode)) {
   const owner = prepare()
   if (mode !== 'prepare') {
     try { await run(owner, mode) } finally { stop() }
   }
-} else throw new Error('Usage: node apps/web/tests/fixtures/loss-review-database.mjs prepare|test|build|http|stop')
+} else throw new Error('Usage: node apps/web/tests/fixtures/loss-review-database.mjs prepare|test|build|http|http-kanban|stop')

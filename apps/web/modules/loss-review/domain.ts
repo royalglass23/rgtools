@@ -61,6 +61,10 @@ export interface LossReviewCase {
   reviewState: ReviewState
   needsRereview: boolean
   legacyConflict: boolean
+  sourceKind?: 'manual-import' | 'kanban-bot'
+  inLatestPublication?: boolean
+  publicationId?: string | null
+  publicationReceivedAt?: string | null
 }
 export interface SaveDecisionInput {
   jobUuid: string

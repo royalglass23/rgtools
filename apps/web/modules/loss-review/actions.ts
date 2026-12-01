@@ -4,6 +4,12 @@ import { revalidatePath } from 'next/cache'
 import { LossReviewError, type SaveDecisionInput } from './domain'
 import { requireLossReviewUser } from './permissions'
 import { saveLossReviewDecision } from './repository'
+import { readBoard6PublicationVersion } from './kanban-store'
+
+export async function currentLossReviewPublicationVersion(): Promise<string | null> {
+  await requireLossReviewUser()
+  return readBoard6PublicationVersion()
+}
 
 export async function saveLossReviewAction(input: SaveDecisionInput): Promise<
   { ok: true; revision: number } | { ok: false; error: string }

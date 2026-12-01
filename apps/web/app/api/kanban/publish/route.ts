@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto'
-import { MAX_PUBLICATION_BYTES, parsePublication } from '@/modules/kanban/publication'
+import { MAX_PUBLICATION_BYTES, parsePublication, type Publication } from '@/modules/kanban/publication'
 import { publishWorkOrders } from '@/modules/kanban/publication-store'
+import { parseBoard6Publication, type Board6Publication } from '@/modules/kanban/board6-publication'
+import { publishBoard6Publication } from '@/modules/loss-review/kanban-store'
 
 export const runtime = 'nodejs'
 export const maxDuration = 30
@@ -14,7 +16,7 @@ export async function POST(request: Request) {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return response(415, { error: 'JSON is required.' })
   const declared = request.headers.get('content-length')
   if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_PUBLICATION_BYTES)) return response(413, { error: 'Publication body exceeds its supported size.' })
-  let publication
+  let publication: Publication | Board6Publication
   try {
     const reader = request.body?.getReader(); if (!reader) return response(400, { error: 'A complete publication is required.' })
     const chunks: Uint8Array[] = []; let size = 0
@@ -26,10 +28,13 @@ export async function POST(request: Request) {
         chunks.push(value)
       }
     } finally { reader.releaseLock() }
-    publication = parsePublication(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))))
-  } catch { return response(400, { error: 'Invalid complete Work Orders publication. Check the versioned contract.' }) }
+    const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+    publication = raw && typeof raw === 'object' && 'board' in raw && raw.board === 'loss-review'
+      ? parseBoard6Publication(raw) : parsePublication(raw)
+  } catch { return response(400, { error: 'Invalid complete Kanban publication. Check the versioned contract.' }) }
   try {
-    const result = await publishWorkOrders(publication)
+    const result = publication.board === 'loss-review'
+      ? await publishBoard6Publication(publication) : await publishWorkOrders(publication)
     return response(['published', 'no_change'].includes(result.outcome) ? 200 : 409, result)
   } catch { return response(503, { error: 'Publication could not be stored. The last good snapshot remains available; retry this same publication ID.' }) }
 }

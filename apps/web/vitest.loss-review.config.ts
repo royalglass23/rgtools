@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['tests/integration/loss-review.test.ts'],
+    include: ['tests/integration/loss-review.test.ts', 'tests/integration/board6-publication.test.ts'],
     setupFiles: [],
     testTimeout: 15000,
     hookTimeout: 30000,

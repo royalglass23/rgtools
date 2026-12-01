@@ -3,10 +3,12 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
+import type { Board6PublicationMeta } from '@/modules/kanban/board6-publication'
 import { DataPanel, FeedbackState, PageHeader } from '@/components/precision-ui/PrecisionUI'
 import { CATEGORIES, EVIDENCE_BASES, OUTCOMES, canConfirm, canKeepUnknown, currentReviewValues,
   emptyReviewValues, hasLegacyEntry, type DecisionAction, type LossReviewCase,
   type LossReviewValues, type SaveDecisionInput } from './domain'
+import { LossReviewSourceRefresh } from './LossReviewSourceRefresh'
 import styles from './LossReview.module.css'
 
 export type SaveLossReviewResult = { ok: true; revision: number } | { ok: false; error: string }
@@ -36,10 +38,12 @@ function ImportedValues({ values }: { values: Record<string, unknown> }) {
   })}</dl>
 }
 
-export function LossReviewDetail({ reviewCase, saveAction, backHref }: {
+export function LossReviewDetail({ reviewCase, saveAction, backHref, source = null, readSourceVersion }: {
   reviewCase: LossReviewCase;
   saveAction: (input: SaveDecisionInput) => Promise<SaveLossReviewResult>;
   backHref: string;
+  source?: Board6PublicationMeta | null;
+  readSourceVersion?: () => Promise<string | null>;
 }) {
   const router = useRouter()
   const current = currentReviewValues(reviewCase)
@@ -119,9 +123,19 @@ export function LossReviewDetail({ reviewCase, saveAction, backHref }: {
     <div className={styles.source}>
       {(reviewCase.customer || reviewCase.site) && <p>{[reviewCase.customer, reviewCase.site].filter(Boolean).join(' · ')}</p>}
       <p>Reminders on hold</p>
-      <p>Saved source as of {reviewCase.sourceAsOf} · {reviewCase.coverage}</p>
-      <p>Packet generated: {reviewCase.generatedAt ? localTime(reviewCase.generatedAt) : 'Not supplied'} · Imported: {localTime(reviewCase.importedAt)}</p>
+      {source && <>
+        <p>Publisher: Kanban bot · Board 6</p>
+        <p>Latest stored source cutoff: {source.sourceAsOf} · Board date: {source.boardDate}</p>
+        <p>Generated: {localTime(source.generatedAt)} · Received: {localTime(source.receivedAt)}</p>
+        <p>Coverage: {source.coverage}</p>
+        <p>Stored publication: {source.publicationId}</p>
+      </>}
+      <p>{reviewCase.sourceKind === 'kanban-bot' ? 'Kanban evidence source' : 'Saved import source'} as of {reviewCase.sourceAsOf} · {reviewCase.coverage}</p>
+      <p>{reviewCase.sourceKind === 'kanban-bot' ? 'Publication' : 'Packet'} generated: {reviewCase.generatedAt ? localTime(reviewCase.generatedAt) : 'Not supplied'} · {reviewCase.sourceKind === 'kanban-bot' ? 'Received' : 'Imported'}: {localTime(reviewCase.publicationReceivedAt ?? reviewCase.importedAt)}</p>
+      {reviewCase.publicationId && <p>Evidence publication: {reviewCase.publicationId}</p>}
       <p>Snapshot reference: {reviewCase.snapshotId}</p>
+      {reviewCase.inLatestPublication === false && <p>Outside latest Kanban publication — history retained</p>}
+      {readSourceVersion && <LossReviewSourceRefresh publicationId={source?.publicationId ?? null} hasDraft={action !== null || pending || waitingForSaved} readVersion={readSourceVersion} />}
     </div>
     {reviewCase.needsRereview && <p className={styles.notice}>New evidence needs review. The existing staff decision is retained.</p>}
     {reviewCase.legacyConflict && <DataPanel title="Staff entry reconciliation">

@@ -3,6 +3,9 @@ import { LossReviewList } from '@/modules/loss-review/LossReviewList'
 import { LossReviewError, type LossReviewCase } from '@/modules/loss-review/domain'
 import { requireLossReviewUser } from '@/modules/loss-review/permissions'
 import { readLossReviewCases } from '@/modules/loss-review/repository'
+import { currentLossReviewPublicationVersion } from '@/modules/loss-review/actions'
+import { readLatestBoard6PublicationMeta } from '@/modules/loss-review/kanban-store'
+import type { Board6PublicationMeta } from '@/modules/kanban/board6-publication'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +19,11 @@ export default async function LossReviewPage({ searchParams }: {
   }
   const query = await searchParams
   let rows: LossReviewCase[] = [], loadFailed = false
-  try { rows = await readLossReviewCases() }
+  let source: Board6PublicationMeta | null = null
+  try {
+    source = await readLatestBoard6PublicationMeta()
+    rows = await readLossReviewCases()
+  }
   catch { loadFailed = true }
-  return <LossReviewList rows={rows} searchParams={query} loadFailed={loadFailed} />
+  return <LossReviewList rows={rows} searchParams={query} loadFailed={loadFailed} source={source} readSourceVersion={currentLossReviewPublicationVersion} />
 }

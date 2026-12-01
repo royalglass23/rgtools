@@ -6,7 +6,9 @@ import { lossReviewQueryString } from '@/modules/loss-review/LossReviewList'
 import { LossReviewError, UUID, type LossReviewCase } from '@/modules/loss-review/domain'
 import { requireLossReviewUser } from '@/modules/loss-review/permissions'
 import { readLossReviewCase } from '@/modules/loss-review/repository'
-import { saveLossReviewAction } from '@/modules/loss-review/actions'
+import { currentLossReviewPublicationVersion, saveLossReviewAction } from '@/modules/loss-review/actions'
+import { readLatestBoard6PublicationMeta } from '@/modules/loss-review/kanban-store'
+import type { Board6PublicationMeta } from '@/modules/kanban/board6-publication'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,10 +25,14 @@ export default async function LossReviewJobPage({ params, searchParams }: {
   if (!UUID.test(jobUuid)) notFound()
   const backHref = `/dashboard/loss-review?${lossReviewQueryString(await searchParams)}`
   let reviewCase: LossReviewCase | null
-  try { reviewCase = await readLossReviewCase(jobUuid) }
+  let source: Board6PublicationMeta | null = null
+  try {
+    source = await readLatestBoard6PublicationMeta()
+    reviewCase = await readLossReviewCase(jobUuid)
+  }
   catch {
     return <><Link href={backHref}>Back to Loss review</Link><PageHeader title="Loss review" /><FeedbackState tone="error">This review could not load. Ask an administrator to check review storage.</FeedbackState></>
   }
   if (!reviewCase) notFound()
-  return <LossReviewDetail key={jobUuid} reviewCase={reviewCase} saveAction={saveLossReviewAction} backHref={backHref} />
+  return <LossReviewDetail key={jobUuid} reviewCase={reviewCase} saveAction={saveLossReviewAction} backHref={backHref} source={source} readSourceVersion={currentLossReviewPublicationVersion} />
 }

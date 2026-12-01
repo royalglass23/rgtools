@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { auditLog } from '@rgtools/db/schema'
 import { lossReviewCases, lossReviewDecisions, lossReviewObservations, lossReviewSnapshots } from '@rgtools/db/schema-loss-review'
 import { parseSavedPacket, type NormalizedLossCase, type NormalizedLossPacket } from './adapter'
-import { UUID, hasLegacyEntry, isRecord, validateDecision, LossReviewError, type DecisionAction, type LossDecision, type LossReviewActor, type LossReviewCase, type LossReviewValues, type SaveDecisionInput } from './domain'
+import { UUID, hasLegacyEntry, isRecord, legacyReviewValues, validateDecision, LossReviewError, type DecisionAction, type LossDecision, type LossReviewActor, type LossReviewCase, type LossReviewValues, type SaveDecisionInput } from './domain'
+import { readLatestBoard6PublicationMeta } from './kanban-store'
 
 export type LossReviewDatabase = Pick<typeof db, 'select' | 'transaction'>
 type Reader = Pick<LossReviewDatabase, 'select'>
@@ -18,6 +19,10 @@ const hash = (value: unknown) => createHash('sha256').update(stable(value)).dige
 function decisionRow(row: typeof lossReviewDecisions.$inferSelect): LossDecision {
   return { id: row.id, revision: row.revision, action: row.action as DecisionAction, values: row.values as LossReviewValues, evidenceIds: row.evidenceIds, explanation: row.explanation, actorId: row.actorId, reviewerName: row.reviewerName, reviewedAt: row.reviewedAt.toISOString(), snapshotId: row.snapshotId }
 }
+function reviewContent(source: NormalizedLossCase): string {
+  return stable({ legacy: legacyReviewValues(source.legacy), suggestion: source.suggestion,
+    evidence: source.evidence.slice().sort((a, b) => a.sourceId.localeCompare(b.sourceId)) })
+}
 async function readCases(database: Reader, jobUuid?: string): Promise<LossReviewCase[]> {
   const rows = await database.select({ identity: lossReviewCases, snapshot: lossReviewSnapshots, observation: lossReviewObservations.data })
     .from(lossReviewCases)
@@ -27,12 +32,25 @@ async function readCases(database: Reader, jobUuid?: string): Promise<LossReview
     .orderBy(asc(lossReviewCases.jobNumber))
   if (!rows.length) return []
   const decisions = await database.select().from(lossReviewDecisions).where(jobUuid ? eq(lossReviewDecisions.jobUuid, jobUuid) : undefined).orderBy(asc(lossReviewDecisions.revision))
+  const latestDecisions = new Map(decisions.map(item => [item.jobUuid, item]))
+  const priorIds = [...new Set(rows.flatMap(({ identity, snapshot }) => {
+    const decision = latestDecisions.get(identity.jobUuid)
+    return decision && decision.snapshotId !== snapshot.id ? [decision.snapshotId] : []
+  }))]
+  const priorObservations = priorIds.length ? await database.select().from(lossReviewObservations).where(inArray(lossReviewObservations.snapshotId, priorIds)) : []
+  const reviewedSources = new Map(priorObservations.map(row => [`${row.snapshotId}:${row.jobUuid}`, row.data as NormalizedLossCase]))
+  const publication = await readLatestBoard6PublicationMeta(database)
   return rows.map(({ identity, snapshot, observation }) => {
     const source = observation as NormalizedLossCase
     const history = decisions.filter(item => item.jobUuid === identity.jobUuid).map(decisionRow)
     const decision = history.at(-1) ?? null
-    const legacyConflict = stable(identity.baselineLegacy) !== stable(source.legacy) && decision?.snapshotId !== snapshot.id
-    return { jobUuid: identity.jobUuid, jobNumber: identity.jobNumber, board6: source.board6 ?? null, customer: source.customer, site: source.site, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, generatedAt: snapshot.generatedAt, importedAt: snapshot.importedAt.toISOString(), coverage: snapshot.coverage, legacy: identity.baselineLegacy, incomingLegacy: source.legacy, suggestion: source.suggestion, evidence: source.evidence, uncertainty: source.uncertainty, decision, history, revision: identity.revision, reviewState: legacyConflict ? 'Existing entry needs reconciliation' : decision ? decision.values.clientReason === 'Unknown' ? 'Reviewed — Unknown' : 'Confirmed' : hasLegacyEntry(identity.baselineLegacy) ? 'Existing entry needs reconciliation' : 'Needs review', needsRereview: decision !== null && decision.snapshotId !== snapshot.id, legacyConflict }
+    const reviewedSource = decision ? reviewedSources.get(`${decision.snapshotId}:${identity.jobUuid}`) : undefined
+    const needsRereview = decision !== null && decision.snapshotId !== snapshot.id && (!reviewedSource || reviewContent(reviewedSource) !== reviewContent(source))
+    const reconciledLegacy = decision !== null && (decision.snapshotId === snapshot.id || reviewedSource !== undefined && stable(reviewedSource.legacy) === stable(source.legacy))
+    const legacyConflict = stable(identity.baselineLegacy) !== stable(source.legacy) && !reconciledLegacy
+    return { jobUuid: identity.jobUuid, jobNumber: identity.jobNumber, board6: source.board6 ?? null, customer: source.customer, site: source.site, snapshotId: snapshot.id, sourceAsOf: snapshot.sourceAsOf, generatedAt: snapshot.generatedAt, importedAt: snapshot.importedAt.toISOString(), coverage: snapshot.coverage, legacy: identity.baselineLegacy, incomingLegacy: source.legacy, suggestion: source.suggestion, evidence: source.evidence, uncertainty: source.uncertainty, decision, history, revision: identity.revision, reviewState: legacyConflict ? 'Existing entry needs reconciliation' : decision ? decision.values.clientReason === 'Unknown' ? 'Reviewed — Unknown' : 'Confirmed' : hasLegacyEntry(identity.baselineLegacy) ? 'Existing entry needs reconciliation' : 'Needs review', needsRereview, legacyConflict,
+      sourceKind: snapshot.sourceKind, inLatestPublication: publication ? snapshot.id === publication.publicationId : undefined,
+      publicationId: snapshot.sourceKind === 'kanban-bot' ? snapshot.id : null, publicationReceivedAt: snapshot.sourceKind === 'kanban-bot' ? snapshot.importedAt.toISOString() : null }
   })
 }
 export async function readLossReviewCases(database: LossReviewDatabase = db): Promise<LossReviewCase[]> {

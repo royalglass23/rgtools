@@ -6,9 +6,16 @@ TableShell/PaginationBar components and theme tokens. Current stored admin role 
 pages and every save; stale JWT role claims and navigation visibility do not authorize
 writes. Staff access is not enabled by this change.
 
-The internal saved-file seam is `parseSavedPacket(packetText, mappingText, metadata)`
+RG-411 connects the existing authenticated `POST /api/kanban/publish` channel to a separate
+`board:"loss-review"`, schema-version-1 contract. Work Orders v1 and its stored snapshot
+remain separate. The receiver validates complete publications before an atomic snapshot,
+observation, latest-version and audit write. Invalid, partial, stale, conflicting or
+ambiguous deliveries retain the last accepted source. Immutable retries deduplicate by
+publication ID and content hash, including IDs already used by another board.
+
+The internal saved-file seam remains `parseSavedPacket(packetText, mappingText, metadata)`
 followed by `importLossReviewPacket(normalized, actor, database?)`. It has no UI, HTTP
-import endpoint, source collector, bot or routine. Real-data import requires separate
+import endpoint or source collector. Real-data import/publication requires separate
 authorization. Never pass an application's normal database to a test/import as a shortcut.
 
 Packets must retain `send_enabled:false`, `live_changes_enabled:false`,
@@ -29,11 +36,56 @@ outside the Board 6 display remain available with absent Board 6 context. The or
 The adapter retains source cells verbatim inside existing observation JSONB, with the
 Board 6 date distinct from the review-packet date. Mapping bytes and Board 6 cells are
 covered by the existing mapping/import hashes. Old observations lacking `board6` remain
-readable as null. No schema migration is required, and no metric, source reason or date
+readable as null. That display-only addition required no migration, and no metric, source reason or date
 is inferred from staff decisions. The table uses Board 6's ten columns; source evidence,
 suggestions and human-confirmed reasons remain separately labelled within evidence,
 with status and the human Review link in Review step. The existing decision write path
 and its concurrency/auth/audit rules are unchanged.
+
+## Automatic Board 6 publication
+
+The new contract requires `schemaVersion:1`, `board:"loss-review"`, UUID `publicationId`,
+`complete:true`, `sourceAsOf` and `generatedAt` as valid UTC ISO timestamps with milliseconds,
+explicit `boardDate` as YYYY-MM-DD, nonempty `coverage`, and `cases`. An optional UUID
+`requestId` is retained. `boardDate` is the builder's explicit as-of date; it is never
+inferred by slicing a UTC cutoff, which can differ from the New Zealand board date.
+Unknown fields fail validation. The shared receiver retains its 4 MiB limit and existing
+publisher authentication. No new secret or refresh webhook is introduced.
+
+Each case requires stable `jobUuid`, `jobNumber`, nullable `customer` and `site`, `board6`
+(exactly ten string cells, with matching job reference, or null for continuation cases),
+and `evidence`. Each evidence entry requires a unique-per-case `sourceId`, nullable valid
+`evidenceDate`, nonempty `basis`, nullable `text` and `sourceReference`, and explicit
+boolean `synthetic`. Missing evidence is an empty array. No bot decision, legacy reason
+or suggestion fields are accepted. Suggestions use the existing conservative evidence
+matcher and remain unreviewed. Received source attribution is evidence to check, not a
+human confirmation.
+
+`kanban.loss-review.latest.v1` holds accepted source metadata; publication audit events
+use `kanban.loss-review.publication`. Migration 0075 makes snapshot `importedBy` nullable
+and adds checked `sourceKind` provenance: manual imports require a human importer;
+Kanban publications require no human importer. Existing manual snapshots retain their
+provenance. Apply this migration before deploying the receiver to a shared environment.
+The earlier Board 6 display-only addition required no migration; this feed addition does.
+
+Incoming publications preserve baseline staff values and all human revisions, attribution,
+explanations and next-check dates. Changed evidence flags re-review; an unchanged publication
+advances freshness without reopening a review. A complete empty publication is valid.
+Jobs missing from the newest feed retain their decisions/history and are labelled outside
+the latest publication. No source row can erase a staff decision.
+
+The list/detail show source cutoff, generated/received times and coverage. While visible,
+the screen checks its accepted RGTools publication version every 30 seconds. Detail drafts,
+preview and pending actions defer refresh and show an update notice. A stale save still
+fails against the captured revision/snapshot. There is no new manual bot trigger: the
+existing Work Orders trigger is not proof of Board 6 production.
+
+`scripts/kanban/board6_publisher.py` is a code-only adapter/sender for the completed in-memory
+Board 6 rows and explicit source evidence. Its default preparation/validation does not
+send; sending is an explicit CLI action using the existing connection environment names.
+The installation packet under ignored `docs/codex/loss-review/` records saved producer
+evidence and the unverified current routine binding. It must be reconciled with the actual
+installed publisher before live activation. No installed bot source/routine was changed.
 
 Dedicated snapshots, cases, observations and decision-revision tables preserve input
 bytes/hashes, baseline legacy fields, incoming observations and every human review.
@@ -70,6 +122,7 @@ It never reads application .env files. Existing unmarked clusters/databases are 
 node apps/web/tests/fixtures/loss-review-database.mjs test
 node apps/web/tests/fixtures/loss-review-database.mjs build
 node apps/web/tests/fixtures/loss-review-database.mjs http
+node apps/web/tests/fixtures/loss-review-database.mjs http-kanban
 ```
 
 `test` applies migrations and runs the integration/action journey suite; `build` invokes
@@ -80,7 +133,11 @@ stopping it. `http` requires that isolated build and checks actual credential si
 authorized/denied pages and a built server-action POST against a temporary Next server on
 127.0.0.1:3060; its accounts/data are fictional. No browser interaction is involved.
 These local checks do not establish deployed behavior or native visual acceptance.
+`http-kanban` exercises an actual authenticated fictional publisher POST, exact displayed
+columns, human Confirm and a newer publication that preserves that decision, through the
+built application. It also checks publisher and page/action authorization. The fixture
+creates temporary random secrets; it does not read real connection credentials.
 
 Deployment, application of migrations to shared/live databases, real-data import and staff
-access enablement remain separate decisions. This implementation creates no reminders,
-ServiceM8 write path or live collection path.
+access enablement and producer/routine activation remain separate decisions. This
+implementation creates no reminders, ServiceM8 write path or live collection path.
