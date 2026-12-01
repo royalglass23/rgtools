@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import { renderOpsScreen } from '../html'
+import { parseOpsSubmission } from '../forms'
+import { publicationFixture } from '@/modules/kanban/__tests__/publication-fixture'
+import { reviewFixture } from '@/modules/loss-review/__tests__/ui-fixtures'
+import { BOARD6_COLUMNS } from '@/modules/loss-review/board6'
+import { emptyReviewValues, type SaveDecisionInput } from '@/modules/loss-review/domain'
+
+const context = { session: 'session<&"value', actionUrl: 'https://www.rgtools.co.nz/api/ops-dashboard/view', reviewerName: 'Fictional reviewer' }
+const documentFor = (html: string) => new DOMParser().parseFromString(html, 'text/html')
+function nativeSubmission(element: HTMLFormElement) {
+  const data = new FormData()
+  for (const input of element.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,select,textarea')) {
+    if (!input.name || input.disabled || input instanceof HTMLInputElement && ['checkbox', 'radio'].includes(input.type) && !input.checked) continue
+    data.append(input.name, input.value)
+  }
+  return parseOpsSubmission(data)
+}
+function previewInput(): SaveDecisionInput {
+  const row = reviewFixture()
+  return { jobUuid: row.jobUuid, expectedRevision: row.revision, expectedSnapshotId: row.snapshotId,
+    requestId: '41200000-0000-4000-8000-000000000004', action: 'correct', values: row.suggestion!, evidenceIds: ['synthetic-note-1'],
+    explanation: 'I compared the source and prior decision.', acknowledgedEvidence: true }
+}
+describe('ServiceM8 native Ops Dashboard HTML', () => {
+  it('posts to the absolute approved endpoint from the ServiceM8 embedded frame', () => {
+    const document = documentFor(renderOpsScreen({ view: 'home' }, context))
+    expect(document.querySelector('form')?.getAttribute('action')).toBe('https://www.rgtools.co.nz/api/ops-dashboard/view')
+    expect(renderOpsScreen({ view: 'home' }, { ...context, actionUrl: 'https://rgtools-git-dev-royalglass-debugs-projects.vercel.app/api/ops-dashboard/view' })).toContain('action="https://rgtools-git-dev-royalglass-debugs-projects.vercel.app/api/ops-dashboard/view"')
+    for (const actionUrl of ['/api/ops-dashboard/view', 'http://www.rgtools.co.nz/api/ops-dashboard/view', 'https://evil.test/api/ops-dashboard/view',
+      'https://www.rgtools.co.nz/api/other', 'https://www.rgtools.co.nz/api/ops-dashboard/view?session=secret', 'https://www.rgtools.co.nz/api/ops-dashboard/view#fragment',
+      'https://user@www.rgtools.co.nz/api/ops-dashboard/view']) expect(() => renderOpsScreen({ view: 'home' }, { ...context, actionUrl })).toThrow()
+  })
+  it('lists exactly the two registered destinations with safe POST session navigation', () => {
+    const html = renderOpsScreen({ view: 'home' }, context)
+    const document = documentFor(html)
+    expect(document.querySelectorAll('main form')).toHaveLength(2)
+    expect(document.querySelector('h1')?.textContent).toBe('Ops Dashboard')
+    expect([...document.querySelectorAll('main button')].map(button => button.textContent)).toEqual(['Work Orders', 'Loss Review'])
+    expect([...document.querySelectorAll('input[name=session]')].every(input => input.getAttribute('value') === context.session)).toBe(true)
+    expect(html).toContain('https://platform.servicem8.com/sdk/1.0/sdk.css')
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(document.querySelector('script')).toBeNull()
+    expect(document.querySelector('form')?.getAttribute('action')).toBe(context.actionUrl)
+    expect([...document.querySelectorAll('a')].some(link => link.href.includes('session'))).toBe(false)
+  })
+  it('escapes all source, reviewer, capability and hidden input content', () => {
+    const attack = '"><img src=x onerror=alert(1)><script>bad()</script>'
+    const row = reviewFixture({ customer: attack, site: attack, suggestion: { ...emptyReviewValues(), explanation: attack },
+      evidence: [{ sourceId: attack, text: attack, basis: attack, evidenceDate: null, sourceReference: attack, synthetic: false }] })
+    const document = documentFor(renderOpsScreen({ view: 'loss-detail', row }, { ...context, session: attack, reviewerName: attack }))
+    expect(document.querySelectorAll('img,script,iframe')).toHaveLength(0)
+    expect(document.querySelector('main')?.textContent).toContain(attack)
+    expect(document.querySelector('input[name=session]')?.getAttribute('value')).toBe(attack)
+    expect(document.querySelector('input[name=evidenceId]')?.getAttribute('value')).toBe(attack)
+    expect([...document.querySelectorAll('*')].some(element => element.hasAttribute('onerror'))).toBe(false)
+    expect(() => renderOpsScreen({ view: 'home' }, { ...context, actionUrl: 'javascript:alert(1)' })).toThrow()
+  })
+  it('retains exact Work Order columns/source strings and sibling materials during search', () => {
+    const publication = publicationFixture(), parent = '41200000-0000-4000-8000-000000000011'
+    publication.tables.jobs[0].id = parent
+    const cells = publication.tables.products[0].cells
+    cells[2] = 'Exact waiting\nline'; cells[3] = ''; cells[4] = '?'
+    publication.tables.products = [
+      { id: `${parent}:41200000-0000-4000-8000-000000000012`, cells: [...cells.slice(0, 1), 'Shower precise full billing source', ...cells.slice(2)] },
+      { id: `${parent}:41200000-0000-4000-8000-000000000013`, cells: [...cells.slice(0, 1), 'Mirror sibling exact description', ...cells.slice(2)] },
+    ]
+    const document = documentFor(renderOpsScreen({ view: 'work-orders', latest: { version: 1, publication: { ...publication, schemaVersion: 1, board: 'work-orders', complete: true }, hash: 'fictional', receivedAt: '2026-12-02T00:00:00.000Z' }, navigation: { view: 'work-orders', q: 'Shower' } }, context))
+    const tables = document.querySelectorAll('table')
+    expect(tables[0].querySelectorAll('th')).toHaveLength(5)
+    expect(tables[1].querySelectorAll('th')).toHaveLength(11)
+    expect(tables[1].querySelectorAll('tbody tr')).toHaveLength(1)
+    expect(tables[1].textContent).toContain('Mirror sibling exact description')
+    expect(tables[1].querySelectorAll('tbody td')[2].textContent).toBe('Exact waiting\nline')
+    expect(tables[1].querySelectorAll('tbody td')[3].textContent).toBe('')
+    expect([...document.querySelectorAll('select[name=pageSize] option')].map(option => option.textContent)).toEqual(['25', '50', '100'])
+  })
+  it('paginates the full Loss Review queue and navigates by UUID with all ten columns', () => {
+    const cases = Array.from({ length: 26 }, (_, index) => reviewFixture({ jobNumber: `SYN${index}`, jobUuid: `41200000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      board6: { sourceAsOf: '2026-12-02', cells: [`SYN${index}`, 'Exact customer', 'Exact address', '', 'Date source', 'Effort source', '?', '', 'Source reason', 'Source step'] } }))
+    const document = documentFor(renderOpsScreen({ view: 'loss-review', cases, source: null, navigation: { view: 'loss-review', page: 2, pageSize: 25 } }, context))
+    expect([...document.querySelectorAll('th')].map(cell => cell.textContent)).toEqual([...BOARD6_COLUMNS])
+    expect(document.querySelectorAll('tbody tr')).toHaveLength(1)
+    const review = [...document.querySelectorAll('form')].find(element => element.querySelector('button')?.textContent === 'Review loss')!
+    expect(nativeSubmission(review as HTMLFormElement).command).toEqual({ kind: 'navigate', navigation: { view: 'loss-detail', jobUuid: cases[25].jobUuid } })
+    expect(document.querySelector('tbody')?.textContent).toContain('Source reason')
+    expect(document.querySelector('tbody')?.textContent).toContain('Unreviewed suggestion:')
+    expect(document.querySelector('tbody')?.textContent).toContain('Confirmed human reason: No confirmed decision')
+    expect(document.body.textContent).toContain('Page 2 of 2')
+  })
+  it('keeps source, suggested and confirmed reasons, legacy conflict and history separate', () => {
+    const row = reviewFixture({ legacyConflict: true, needsRereview: true, inLatestPublication: false,
+      legacy: { ...emptyReviewValues(), clientReason: 'Original staff reason' }, incomingLegacy: { ...emptyReviewValues(), clientReason: 'Incoming staff reason' } })
+    const document = documentFor(renderOpsScreen({ view: 'loss-detail', row }, context))
+    expect(document.body.textContent).toContain('Confirmed human decision')
+    expect(document.body.textContent).toContain('No confirmed decision.')
+    expect(document.body.textContent).toContain('Unreviewed suggestion')
+    expect(document.body.textContent).toContain('Original staff reason')
+    expect(document.body.textContent).toContain('Incoming staff reason')
+    expect(document.body.textContent).toContain('New evidence needs review.')
+    expect(document.body.textContent).toContain('Outside latest Kanban publication')
+    expect(document.body.textContent).toContain('Decision history')
+    expect(document.querySelector('a')?.getAttribute('href')).toBe(`https://go.servicem8.com/OpenJob/${row.jobUuid}`)
+    expect([...document.querySelectorAll('button')].find(button => button.textContent === 'Confirm')?.disabled).toBe(true)
+  })
+  it('roundtrips correction and Keep Unknown native forms as preview commands', () => {
+    const document = documentFor(renderOpsScreen({ view: 'loss-detail', row: reviewFixture() }, context))
+    const correction = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=action]')?.getAttribute('value') === 'correct')!
+    expect(nativeSubmission(correction as HTMLFormElement).command).toMatchObject({ kind: 'preview', input: { action: 'correct', values: { clientReason: 'Price / budget', reviewerAndDate: '' } } })
+    const unknown = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=action]')?.getAttribute('value') === 'keep_unknown')!
+    unknown.querySelector<HTMLTextAreaElement>('textarea[name=decisionExplanation]')!.value = 'Evidence is unavailable.'
+    expect(nativeSubmission(unknown as HTMLFormElement).command).toMatchObject({ kind: 'preview', input: { action: 'keep_unknown', values: { explanation: 'Evidence is unavailable.' } } })
+  })
+  it('saves only the signed preview token and retains an editable draft separately', () => {
+    const row = reviewFixture(), input = previewInput()
+    const document = documentFor(renderOpsScreen({ view: 'loss-detail', row, preview: { input, values: input.values, reviewState: 'Confirmed', token: 'signed<&"preview' } }, context))
+    const save = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=command]')?.getAttribute('value') === 'save')!
+    expect([...save.querySelectorAll('input')].map(element => element.name)).toEqual(['session', 'command', 'previewToken'])
+    expect(nativeSubmission(save as HTMLFormElement)).toEqual({ session: context.session, command: { kind: 'save', previewToken: 'signed<&"preview' } })
+    expect(document.body.textContent).toContain('Before — saved staff values')
+    expect(document.body.textContent).toContain('After — proposed values')
+    expect(document.body.textContent).toContain('Edit retained draft')
+    const edit = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=command]')?.getAttribute('value') === 'preview')!
+    expect(nativeSubmission(edit as HTMLFormElement).command).toEqual({ kind: 'preview', input })
+  })
+  it('shows actual empty states and retains stale drafts without automatic saving', () => {
+    expect(documentFor(renderOpsScreen({ view: 'work-orders', latest: null, navigation: { view: 'work-orders' } }, context)).body.textContent).toContain('No Kanban publication received yet.')
+    const input = previewInput(), row = reviewFixture({ revision: input.expectedRevision + 1 })
+    const document = documentFor(renderOpsScreen({ view: 'loss-detail', row, draft: input, error: 'Saved source changed.' }, context))
+    expect(document.querySelector('[role=alert]')?.textContent).toBe('Saved source changed.')
+    expect(document.body.textContent).toContain('Your original draft is retained')
+    expect(document.body.textContent).toContain('Cancel and discard draft')
+    expect(document.querySelector('input[name=expectedRevision]')?.getAttribute('value')).toBe(String(input.expectedRevision))
+    expect(document.querySelector('input[name=previewToken]')).toBeNull()
+  })
+})

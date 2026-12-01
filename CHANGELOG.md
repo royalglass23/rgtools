@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prepare RG-412's ServiceM8 Ops Dashboard add-on: one home for Work Orders and Loss Review, signed staff launches, linked-admin access, shared native navigation and preview-bound human reviews using existing data/history. Include one-time vendor-only OAuth setup and isolated fictional verification. Default-off; no add-on registration, deployment, source activation, reminders or ServiceM8 business writes.
+
 - Add RG-411's authenticated Kanban Board 6 receiver, separate publication provenance and last-good storage, protected human decisions, source freshness and draft-safe version refresh. Add a code-only producer adapter and fictional owned-database/HTTP verification. Shared migration, deployment, installed producer wiring and real-data publication remain held.
 
 - Match Loss review to Kanban Board 6's ten source columns. Preserve saved value/date/effort/contact cells through explicit job mapping; retain separate source, suggested and confirmed reasons and keep human review in Review step. Existing imports remain usable, with unavailable metrics marked Not supplied. No live refresh or schema migration.
