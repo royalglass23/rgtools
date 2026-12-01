@@ -18,6 +18,23 @@ conflicting identities fail instead of joining by resemblance. Preserve exact pa
 mapping JSON text for provenance; raw bodies belong in protected snapshot storage, not
 source-control fixtures, generic logs or analytics.
 
+The mapping can optionally include `board6: {sourceAsOf, tables}` from the saved Board 6
+model. Set its explicit ISO date from the accompanying saved-build acceptance record;
+do not infer it from Lost on or import time. Its first table must retain the exact ten
+Board 6 headings, string cells, and `ids: [[jobNumber], ...]`. Every displayed identity
+must exist uniquely in the explicit UUID mapping. A subset is valid: continuation cases
+outside the Board 6 display remain available with absent Board 6 context. The original
+`company_name`/`job_address` saved-review keys are also accepted for customer/address.
+
+The adapter retains source cells verbatim inside existing observation JSONB, with the
+Board 6 date distinct from the review-packet date. Mapping bytes and Board 6 cells are
+covered by the existing mapping/import hashes. Old observations lacking `board6` remain
+readable as null. No schema migration is required, and no metric, source reason or date
+is inferred from staff decisions. The table uses Board 6's ten columns; source evidence,
+suggestions and human-confirmed reasons remain separately labelled within evidence,
+with status and the human Review link in Review step. The existing decision write path
+and its concurrency/auth/audit rules are unchanged.
+
 Dedicated snapshots, cases, observations and decision-revision tables preserve input
 bytes/hashes, baseline legacy fields, incoming observations and every human review.
 Imports never replace a decision or baseline staff value. Divergent legacy values require

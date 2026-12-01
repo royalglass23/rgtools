@@ -9,6 +9,16 @@ outcome, and use the familiar page-size/Previous/Next controls. Opening Review a
 retains the list filters. An empty queue means no saved cases have been imported; it does
 not mean Royal Glass has no losses.
 
+The table follows Kanban Board 6 in this order: **Job#, Customer, Address, Value, Lost on,
+Admin effort, Customer contacts, Our contacts, Recorded reason / evidence, Review step**.
+Value, dates, effort and contact counts are copied from the saved Board 6 output without
+recalculation. Missing source cells say Not supplied; missing contacts are not counted as
+zero. Lost on is the saved source date, separate from the human-reviewed outcome.
+Recorded Board 6 evidence, unreviewed suggestions and confirmed reasons have separate
+labels within the evidence column. Review step contains the saved step, review status
+and the link to the human actions. Wider review cases remain visible even when no saved
+Board 6 display row is available.
+
 Each job separates **Saved staff decision** from **Unreviewed suggestion**. Check the
 evidence text, source reference, evidence date, coverage and uncertainty. Evidence dates,
 snapshot/import dates and human review dates have different meanings. Missing evidence

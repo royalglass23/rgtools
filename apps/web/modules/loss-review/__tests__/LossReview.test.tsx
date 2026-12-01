@@ -9,6 +9,18 @@ const navigation = vi.hoisted(() => ({ refresh: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: navigation.refresh }) }))
 
 describe('Loss review queue', () => {
+  it('uses the ten Board 6 columns in their original order and preserves saved display values', () => {
+    render(<LossReviewList rows={[reviewFixture({ board6: { sourceAsOf: '2026-11-25', cells: ['TEST410-001', 'Board customer', 'Board address', '$1,234', '24 Nov', '12 d open · 3 notes · rec n/a', 'C 0 / E 1 / S n/a', 'C 2 / E 3 / S n/a', 'Recorded source reason', 'Source review required'] } })]} />)
+    expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Job#', 'Customer', 'Address', 'Value', 'Lost on', 'Admin effort', 'Customer contacts', 'Our contacts', 'Recorded reason / evidence', 'Review step'])
+    const cells = within(screen.getByRole('row', { name: /TEST410-001/ })).getAllByRole('cell')
+    expect(cells.slice(0, 8).map(cell => cell.textContent)).toEqual(['TEST410-001', 'Board customer', 'Board address', '$1,234', '24 Nov', '12 d open · 3 notes · rec n/a', 'C 0 / E 1 / S n/a', 'C 2 / E 3 / S n/a'])
+    expect(cells[8]).toHaveTextContent('Recorded source reason')
+    expect(cells[8]).toHaveTextContent('Unreviewed suggestion')
+    expect(cells[8]).toHaveTextContent('No confirmed decision')
+    expect(cells[9]).toHaveTextContent('Source review required')
+    expect(within(cells[9]).getByRole('link', { name: 'Review TEST410-001' })).toBeVisible()
+  })
+
   it('separates an unreviewed suggestion from human confirmation and shows its source date', () => {
     render(<LossReviewList rows={[reviewFixture()]} />)
     const row = screen.getByRole('row', { name: /TEST410-001/ })
@@ -16,8 +28,20 @@ describe('Loss review queue', () => {
     expect(within(row).getByText('No confirmed decision')).toBeVisible()
     expect(within(row).getByText(/synthetic-note-1.*2026-11-24/)).toBeVisible()
     expect(screen.getByText('Reminders on hold')).toBeVisible()
-    expect(screen.getByRole('columnheader', { name: 'Suggested reason' })).toBeVisible()
-    expect(screen.getByRole('columnheader', { name: 'Confirmed reason' })).toBeVisible()
+    expect(within(row).getByText('Suggested reason', { exact: true })).toBeVisible()
+    expect(within(row).getByText('Confirmed reason', { exact: true })).toBeVisible()
+    expect(within(row).getAllByText('Not supplied')).toHaveLength(6)
+  })
+
+  it('searches saved Board 6 customer/address and renders its recorded evidence as unconfirmed text', () => {
+    const sourceText = '<script>fictional recorded note</script>'
+    const { container } = render(<LossReviewList rows={[reviewFixture({ board6: { sourceAsOf: '2026-11-25', cells: ['TEST410-001', 'Board customer', 'Board address', '$0', '24 Nov', 'n/a', 'C 0 / E 0 / S n/a', 'n/a', sourceText, 'Review source'] } })]} searchParams={{ q: 'Board address' }} />)
+    expect(screen.getByRole('row', { name: /TEST410-001/ })).toBeVisible()
+    expect(screen.getByText('$0', { exact: true })).toBeVisible()
+    expect(screen.getByText(sourceText, { exact: true })).toBeVisible()
+    expect(screen.getByText('Source entry — verification pending')).toBeVisible()
+    expect(screen.getByText('No confirmed decision')).toBeVisible()
+    expect(container.querySelector('script')).toBeNull()
   })
 
   it('retains filters and page size in job links and follows the Work Orders pagination choices', () => {

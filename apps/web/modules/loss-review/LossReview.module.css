@@ -9,9 +9,12 @@
 .page button:disabled { opacity: .6; cursor: not-allowed; }
 .page :is(input,select,textarea,button,summary,a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .page a { color: var(--brand-primary); text-decoration: underline; text-underline-offset: .2em; }
-.table { border-collapse: collapse; width: 100%; min-width: 75rem; text-align: left; font-size: .875rem; }
+.table { border-collapse: collapse; width: 100%; min-width: 94rem; text-align: left; font-size: .875rem; }
 .table th, .table td { padding: .75rem; vertical-align: top; border-bottom: 1px solid var(--border-default); overflow-wrap: anywhere; }
 .table th { background: var(--surface-subtle); font-weight: 600; }
+.table :is(th,td):nth-child(9) { min-width: 19rem; }
+.table :is(th,td):nth-child(10) { min-width: 13rem; }
+.reasonBlock + .reasonBlock { margin-top: .75rem; }
 .comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.25rem; min-width: 0; }
 .values { display: grid; grid-template-columns: minmax(7rem,1fr) minmax(0,2fr); gap: .5rem 1rem; margin: 0; font-size: .875rem; }
 .values dt { color: var(--text-secondary); }

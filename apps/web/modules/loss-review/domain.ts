@@ -1,3 +1,5 @@
+import type { Board6Display } from './board6'
+
 export const CATEGORIES = ['Price / budget', 'Chose another supplier', 'Lead time / availability', 'Project cancelled', 'Main contractor lost tender', 'Requirements changed / DIY', 'Other'] as const
 export const OUTCOMES = ['Lost', 'On hold', 'No response', 'RG declined / no quote', 'Unknown'] as const
 export const EVIDENCE_BASES = ['Client-confirmed', 'Staff-relayed', 'Internal decision', 'Follow-up log', 'Unknown'] as const
@@ -40,6 +42,7 @@ export interface LossDecision {
 export interface LossReviewCase {
   jobUuid: string
   jobNumber: string
+  board6?: Board6Display | null
   customer: string | null
   site: string | null
   snapshotId: string

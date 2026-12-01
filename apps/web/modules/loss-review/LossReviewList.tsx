@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { PageHeader, DataPanel, TableShell, FeedbackState } from '@/components/precision-ui/PrecisionUI'
 import { PaginationBar } from '@/components/pagination/PaginationBar'
 import type { LossReviewCase } from './domain'
+import { BOARD6_COLUMNS } from './board6'
 import styles from './LossReview.module.css'
 
 type Params = Record<string, string | string[] | undefined>
@@ -48,7 +49,7 @@ export function LossReviewList({ rows, searchParams = {}, loadFailed = false }: 
   rows: LossReviewCase[]; searchParams?: Params; loadFailed?: boolean;
 }) {
   const query = parseLossReviewQuery(searchParams)
-  const filtered = rows.filter(row => (!query.q || [row.jobNumber, row.customer, row.site]
+  const filtered = rows.filter(row => (!query.q || [row.jobNumber, row.customer, row.site, row.board6?.cells[1], row.board6?.cells[2]]
     .some(text => text?.toLocaleLowerCase().includes(query.q.toLocaleLowerCase()))) &&
     (!query.reviewState || row.reviewState === query.reviewState) && (!query.outcome || savedOutcome(row) === query.outcome))
   const pageCount = Math.max(1, Math.ceil(filtered.length / query.pageSize))
@@ -57,11 +58,14 @@ export function LossReviewList({ rows, searchParams = {}, loadFailed = false }: 
     page: String(page), pageSize: String(query.pageSize) }
   const href = (update: Params = {}) => `${BASE_PATH}?${lossReviewQueryString({ ...current, ...update })}`
   const sources = [...new Set(rows.map(row => row.sourceAsOf))]
+  const boardSources = [...new Set(rows.flatMap(row => row.board6 ? [row.board6.sourceAsOf] : []))]
   return <div className={styles.page}>
     <PageHeader title="Loss review" />
     <div className={styles.source}>
       <p>Reminders on hold</p>
       {sources.length > 0 && <p>Saved source as of {sources.join(' · ')}</p>}
+      {boardSources.length > 0 && <p>Saved Board 6 as of {boardSources.join(' · ')}</p>}
+      <p>Lost on, value, effort and contact counts are saved Board 6 observations. They do not confirm a loss reason.</p>
       <p>Review decisions stay in RGTools. ServiceM8 and reminders are unchanged.</p>
     </div>
     {loadFailed && <FeedbackState tone="error">Loss review could not load. Ask an administrator to check review storage.</FeedbackState>}
@@ -75,15 +79,24 @@ export function LossReviewList({ rows, searchParams = {}, loadFailed = false }: 
     </form>
     <DataPanel title="Loss review">
       <TableShell label="Loss review jobs"><table className={styles.table}>
-        <thead><tr>{['Job / customer / site', 'Review outcome', 'Suggested reason', 'Confirmed reason', 'Review state', 'Reviewed by / date', 'Review'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <thead><tr>{BOARD6_COLUMNS.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{filtered.slice((page - 1) * query.pageSize, page * query.pageSize).map(row => <tr key={row.jobUuid}>
-          <td><strong>{row.jobNumber}</strong>{row.customer && <div>{row.customer}</div>}{row.site && <div>{row.site}</div>}</td>
-          <td>{savedOutcome(row)}</td>
-          <td>{row.suggestion ? <>{reason(row.suggestion)}<div className={styles.secondary}>Unreviewed suggestion</div><div className={styles.secondary}>{row.suggestion.sourceAndDate || 'No source/date supplied'}</div></> : <>Unknown<div className={styles.secondary}>No supported suggestion</div></>}</td>
-          <td>{row.decision ? <>{reason(row.decision.values)}<div className={styles.secondary}>{row.decision.values.sourceAndDate}</div></> : <>No confirmed decision{row.reviewState === 'Existing entry needs reconciliation' && <div className={styles.secondary}>Existing staff entry — verification pending</div>}</>}</td>
-          <td>{row.reviewState}{row.needsRereview && <div className={styles.secondary}>New evidence needs review</div>}</td>
-          <td>{row.decision ? <>{row.decision.reviewerName}<div>{reviewedTime(row.decision.reviewedAt)} NZ time</div></> : <span className={styles.secondary}>Not reviewed in RGTools</span>}</td>
-          <td><Link href={`${BASE_PATH}/${row.jobUuid}?${lossReviewQueryString(current)}`}>Review {row.jobNumber}</Link></td>
+          <td><strong>{row.jobNumber}</strong></td>
+          <td>{(row.board6 ? row.board6.cells[1] : row.customer) || 'Not supplied'}</td>
+          <td>{(row.board6 ? row.board6.cells[2] : row.site) || 'Not supplied'}</td>
+          {[3, 4, 5, 6, 7].map(index => <td key={index}>{row.board6?.cells[index] || 'Not supplied'}</td>)}
+          <td>
+            <div className={styles.reasonBlock}><strong>Recorded on Board 6</strong><div>{row.board6?.cells[8] || 'Not supplied'}</div>{row.board6?.cells[8] && <div className={styles.secondary}>Source entry — verification pending</div>}</div>
+            <div className={styles.reasonBlock}><strong>Suggested reason</strong>{row.suggestion ? <><div>{reason(row.suggestion)}</div><div className={styles.secondary}>Unreviewed suggestion</div><div className={styles.secondary}>{row.suggestion.sourceAndDate || 'No source/date supplied'}</div></> : <><div>Unknown</div><div className={styles.secondary}>No supported suggestion</div></>}</div>
+            <div className={styles.reasonBlock}><strong>Confirmed reason</strong>{row.decision ? <><div>{reason(row.decision.values)}</div><div className={styles.secondary}>{row.decision.values.sourceAndDate}</div></> : <><div>No confirmed decision</div>{row.reviewState === 'Existing entry needs reconciliation' && <div className={styles.secondary}>Existing staff entry — verification pending</div>}</>}</div>
+          </td>
+          <td>
+            {row.board6?.cells[9] && <div className={styles.reasonBlock}><strong>Board 6</strong><div>{row.board6.cells[9]}</div></div>}
+            <div>{row.reviewState}</div><div className={styles.secondary}>Outcome: {savedOutcome(row)}</div>
+            {row.needsRereview && <div className={styles.secondary}>New evidence needs review</div>}
+            {row.decision && <div className={styles.secondary}>{row.decision.reviewerName} · {reviewedTime(row.decision.reviewedAt)} NZ time</div>}
+            <Link href={`${BASE_PATH}/${row.jobUuid}?${lossReviewQueryString(current)}`}>Review {row.jobNumber}</Link>
+          </td>
         </tr>)}</tbody>
       </table></TableShell>
       {!loadFailed && filtered.length === 0 && <FeedbackState tone="empty">{rows.length === 0 ? 'No saved loss-review data has been imported.' : 'No jobs match these filters.'}</FeedbackState>}

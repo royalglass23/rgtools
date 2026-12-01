@@ -38,7 +38,11 @@ async function main() {
   const raw = { schema_version: 1, source_as_of: '2026-12-01', send_enabled: false, live_changes_enabled: false, reminders: 'On hold', queued_messages: [], rows: [{ jobNumber,
     confirmed: { jobNumber, ...emptyReviewValues() }, suggestion,
     evidence: [{ jobNumber, sourceId, evidenceDate: '2026-12-01', basis: 'Client-confirmed', text: statement, synthetic: true }], uncertainty: ['Fictional HTTP acceptance only'] }] }
-  await importLossReviewPacket(parseSavedPacket(raw, { cases: [{ uuid: jobUuid, job_number: jobNumber }] }, { sourceReference: 'Synthetic HTTP fixture', coverage: 'Fictional notes only' }), { id: adminId, name: adminName })
+  const board6 = { sourceAsOf: '2026-11-25', tables: [{
+    heads: ['Job#', 'Customer', 'Address', 'Value', 'Lost on', 'Admin effort', 'Customer contacts', 'Our contacts', 'Recorded reason / evidence', 'Review step'],
+    rows: [[jobNumber, `Fictional Board customer ${marker}`, 'Fictional Board address', '$4,104', '24 Nov', '12 d open · 3 notes · rec n/a', 'C 0 / E 1 / S n/a', 'n/a', 'Recorded Board note — unverified', 'Source review required']], ids: [[jobNumber]],
+  }] }
+  await importLossReviewPacket(parseSavedPacket(raw, { cases: [{ uuid: jobUuid, job_number: jobNumber }], board6 }, { sourceReference: 'Synthetic HTTP fixture', coverage: 'Fictional notes only' }), { id: adminId, name: adminName })
   const log = openSync(path.join(evidence, 'http-app.log'), 'w')
   const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3060'], { cwd: web, env: { ...process.env, NODE_ENV: 'production' }, windowsHide: true, stdio: ['ignore', log, log] })
   const cookies = new Map<string, string>()
@@ -76,11 +80,13 @@ async function main() {
       ? staff.headers.get('location')?.includes('denied=loss-review')
       : staff.status === 200 && staffBody.includes('NEXT_REDIRECT;replace;/?denied=loss-review;')
     assert.ok(staffRedirect, `Expected explicit staff denial; received HTTP ${staff.status}`)
-    for (const privateValue of [jobNumber, sourceId, statement]) assert.ok(!staffBody.includes(privateValue), 'Denied response must not contain private case data')
+    for (const privateValue of [jobNumber, sourceId, statement, `Fictional Board customer ${marker}`]) assert.ok(!staffBody.includes(privateValue), 'Denied response must not contain private case data')
     await login(adminName)
     const queue = await request(`/dashboard/loss-review?q=${jobNumber}`)
     assert.equal(queue.status, 200); const listHtml = await queue.text()
     for (const label of ['Loss review', 'Suggested reason', 'Confirmed reason', jobNumber, 'Reminders on hold']) assert.ok(listHtml.includes(label), `Queue missing ${label}`)
+    assert.deepEqual([...listHtml.matchAll(/<th scope="col">([^<]*)<\/th>/g)].map(match => match[1]), ['Job#', 'Customer', 'Address', 'Value', 'Lost on', 'Admin effort', 'Customer contacts', 'Our contacts', 'Recorded reason / evidence', 'Review step'])
+    assert.ok(listHtml.includes('$4,104')); assert.ok(listHtml.includes(`Fictional Board customer ${marker}`))
     const detail = await request(detailPath)
     assert.equal(detail.status, 200); const detailHtml = await detail.text()
     for (const label of ['Unreviewed suggestion', 'Price / budget', sourceId, '2026-12-01']) assert.ok(detailHtml.includes(label), `Detail missing ${label}`)

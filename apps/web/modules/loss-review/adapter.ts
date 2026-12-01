@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
+import { BOARD6_COLUMNS, type Board6Display } from './board6'
 import { EVIDENCE_BASES, OUTCOMES, UUID, isRecord, legacyReviewValues, validEvidenceDate, LossReviewError, type LossEvidence, type LossReviewValues } from './domain'
 
 export interface SavedPacketMetadata { sourceReference: string; coverage: string; generatedAt?: string | null }
 export interface NormalizedLossCase {
   jobUuid: string
   jobNumber: string
+  board6?: Board6Display | null
   customer: string | null
   site: string | null
   legacy: Record<string, unknown>
@@ -38,6 +40,20 @@ function dated(value: unknown): value is string {
 function requiredText(value: unknown, name: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 8000) throw new LossReviewError(`A valid ${name} is required.`)
   return value
+}
+function savedBoard6(mapping: unknown, jobNumbers: Set<string>): Map<string, Board6Display> {
+  const rows = new Map<string, Board6Display>()
+  if (!isRecord(mapping) || mapping.board6 === undefined) return rows
+  const board = mapping.board6
+  if (!isRecord(board) || !validEvidenceDate(board.sourceAsOf) || !Array.isArray(board.tables)) throw new LossReviewError('Saved Board 6 needs its source date and original table.')
+  const table = board.tables[0]
+  if (!isRecord(table) || !Array.isArray(table.heads) || table.heads.length !== BOARD6_COLUMNS.length || table.heads.some((head, index) => head !== BOARD6_COLUMNS[index]) || !Array.isArray(table.rows) || !Array.isArray(table.ids) || table.rows.length !== table.ids.length || table.rows.length > 5000) throw new LossReviewError('Saved Board 6 must retain its ten original columns and row identities.')
+  for (let index = 0; index < table.rows.length; index++) {
+    const cells = table.rows[index], ids = table.ids[index]
+    if (!Array.isArray(cells) || cells.length !== BOARD6_COLUMNS.length || cells.some(cell => typeof cell !== 'string' || cell.length > 8000) || !Array.isArray(ids) || ids.length !== 1 || ids[0] !== cells[0] || !jobNumbers.has(cells[0]) || rows.has(cells[0])) throw new LossReviewError('Saved Board 6 rows must have unique identities matching the explicit job mapping.')
+    rows.set(cells[0], { sourceAsOf: board.sourceAsOf, cells: [...cells] as Board6Display['cells'] })
+  }
+  return rows
 }
 function evidenceRecord(raw: unknown, jobNumber: string): LossEvidence {
   if (!isRecord(raw) || (raw.jobNumber !== undefined && raw.jobNumber !== jobNumber)) throw new LossReviewError('Evidence must belong to its mapped job.')
@@ -101,9 +117,10 @@ export function parseSavedPacket(rawPacket: unknown, rawMapping: unknown, metada
   const uuids = new Set<string>()
   for (const item of mapping) {
     if (!isRecord(item) || typeof item.uuid !== 'string' || !UUID.test(item.uuid) || typeof item.job_number !== 'string' || !item.job_number.trim() || identities.has(item.job_number) || uuids.has(item.uuid.toLowerCase())) throw new LossReviewError('Saved job references and UUIDs must be complete and unique.')
-    identities.set(item.job_number, { uuid: item.uuid.toLowerCase(), customer: typeof item.customer === 'string' ? item.customer : null, site: typeof item.site === 'string' ? item.site : null })
+    identities.set(item.job_number, { uuid: item.uuid.toLowerCase(), customer: typeof item.customer === 'string' ? item.customer : typeof item.company_name === 'string' ? item.company_name : null, site: typeof item.site === 'string' ? item.site : typeof item.job_address === 'string' ? item.job_address : null })
     uuids.add(item.uuid.toLowerCase())
   }
+  const board6 = savedBoard6(mappingInput.parsed, new Set(identities.keys()))
   const seen = new Set<string>()
   const cases: NormalizedLossCase[] = packet.rows.map(raw => {
     if (!isRecord(raw) || typeof raw.jobNumber !== 'string' || seen.has(raw.jobNumber) || !identities.has(raw.jobNumber) || !isRecord(raw.confirmed) || !Array.isArray(raw.evidence) || !Array.isArray(raw.uncertainty) || raw.uncertainty.some(item => typeof item !== 'string')) throw new LossReviewError('Each review row needs one mapped identity, saved staff values, evidence and uncertainty.')
@@ -114,7 +131,7 @@ export function parseSavedPacket(rawPacket: unknown, rawMapping: unknown, metada
     const sourceIds = evidence.filter(item => item.sourceId.trim()).map(item => item.sourceId)
     if (new Set(sourceIds).size !== sourceIds.length) throw new LossReviewError('Duplicate evidence sources for a job are not allowed.')
     const suggestion = savedSuggestion(raw.suggestion, evidence, raw.jobNumber)
-    return { jobUuid: identity.uuid, jobNumber: raw.jobNumber, customer: identity.customer, site: identity.site, legacy: structuredClone(raw.confirmed), suggestion, evidence, uncertainty: [...raw.uncertainty as string[], ...(suggestion ? [] : ['Missing, conflicting or unsupported evidence; keep Unknown unless a human explicitly corrects the entry.'])] }
+    return { jobUuid: identity.uuid, jobNumber: raw.jobNumber, board6: board6.get(raw.jobNumber) ?? null, customer: identity.customer, site: identity.site, legacy: structuredClone(raw.confirmed), suggestion, evidence, uncertainty: [...raw.uncertainty as string[], ...(suggestion ? [] : ['Missing, conflicting or unsupported evidence; keep Unknown unless a human explicitly corrects the entry.'])] }
   })
   if (cases.length !== identities.size) throw new LossReviewError('Packet rows and saved identity mapping must cover exactly the same jobs.')
   const sourceHash = digest(input.text), mappingHash = digest(mappingInput.text)

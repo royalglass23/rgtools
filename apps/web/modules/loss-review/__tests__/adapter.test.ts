@@ -24,6 +24,40 @@ describe('saved loss-review packet adapter', () => {
     expect(first.importHash).not.toBe(second.importHash)
   })
 
+  it('retains the exact saved Board 6 cells through the explicit job mapping', () => {
+    const board6 = { sourceAsOf: '2026-11-25', tables: [{
+      heads: ['Job#', 'Customer', 'Address', 'Value', 'Lost on', 'Admin effort', 'Customer contacts', 'Our contacts', 'Recorded reason / evidence', 'Review step'],
+      rows: [['SYN-410', 'Fictional Board customer', 'Fictional Board address', '$1,234', '24 Nov', '12 d open · 3 notes · rec n/a', 'C 0 / E 1 / S n/a', 'C 2 / E 3 / S n/a', 'Recorded note; authority unverified', 'Source review required']],
+      ids: [['SYN-410']],
+    }] }
+    const raw = makePacket(), before = JSON.stringify(raw)
+    const enriched = parseSavedPacket(raw, { ...mapping, board6 }, metadata)
+    expect(enriched.cases[0].board6).toEqual({ sourceAsOf: '2026-11-25', cells: ['SYN-410', 'Fictional Board customer', 'Fictional Board address', '$1,234', '24 Nov', '12 d open · 3 notes · rec n/a', 'C 0 / E 1 / S n/a', 'C 2 / E 3 / S n/a', 'Recorded note; authority unverified', 'Source review required'] })
+    expect(enriched.cases[0].legacy).toEqual(raw.rows[0].confirmed)
+    expect(enriched.cases[0].suggestion).toBeNull()
+    expect(JSON.stringify(raw)).toBe(before)
+    expect(enriched.importHash).not.toBe(parseSavedPacket(raw, mapping, metadata).importHash)
+  })
+
+  it('rejects changed Board 6 headings, duplicate rows and mismatched source identities', () => {
+    const table = {
+      heads: ['Job#', 'Customer', 'Address', 'Value', 'Lost on', 'Admin effort', 'Customer contacts', 'Our contacts', 'Recorded reason / evidence', 'Review step'],
+      rows: [['SYN-410', '', '', '$0', '24 Nov', 'n/a', 'n/a', 'n/a', '', 'Review']], ids: [['SYN-410']],
+    }
+    const withBoard = (changes: Partial<typeof table> = {}, date = '2026-11-25') => ({ ...mapping, board6: { sourceAsOf: date, tables: [{ ...table, ...changes }] } })
+    expect(() => parseSavedPacket(makePacket(), withBoard({ heads: [...table.heads].reverse() }), metadata)).toThrow(/original columns/)
+    expect(() => parseSavedPacket(makePacket(), withBoard({ rows: [table.rows[0], table.rows[0]], ids: [['SYN-410'], ['SYN-410']] }), metadata)).toThrow(/unique identities/)
+    expect(() => parseSavedPacket(makePacket(), withBoard({ ids: [['OTHER']] }), metadata)).toThrow(/identities/)
+    expect(() => parseSavedPacket(makePacket(), withBoard({ rows: [['OTHER', ...table.rows[0].slice(1)]], ids: [['OTHER']] }), metadata)).toThrow(/identities/)
+    expect(() => parseSavedPacket(makePacket(), withBoard({}, '2026-02-30'), metadata)).toThrow(/source date/)
+    expect(() => parseSavedPacket(makePacket(), { ...mapping, board6: null }, metadata)).toThrow(/source date/)
+  })
+
+  it('keeps older imports usable and reads the owning saved review mapping names', () => {
+    const old = parseSavedPacket(makePacket(), { cases: [{ ...mapping.cases[0], company_name: 'Recorded customer', job_address: 'Recorded address' }] }, metadata)
+    expect(old.cases[0]).toMatchObject({ customer: 'Recorded customer', site: 'Recorded address', board6: null })
+  })
+
   it('rejects enabled operational flags, pending messages and invalid snapshot dates', () => {
     expect(() => parseSavedPacket({ ...makePacket(), send_enabled: true }, mapping, metadata)).toThrow(/held/)
     expect(() => parseSavedPacket({ ...makePacket(), live_changes_enabled: true }, mapping, metadata)).toThrow(/held/)

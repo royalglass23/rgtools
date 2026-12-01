@@ -105,6 +105,24 @@ describe('Loss review application journey on owned fictional PostgreSQL', () => 
     expect(await saveLossReviewAction(input)).toMatchObject({ ok: false })
     expect((await readLossReviewCase(jobUuid, database))?.history).toHaveLength(0)
   })
+
+  it('retains saved Board 6 context through storage without replacing earlier human decisions', async () => {
+    await importPacket()
+    await fixtureWrite(tx => tx.execute(sql`UPDATE loss_review_observations SET data = data - 'board6' WHERE job_uuid = ${jobUuid}::uuid`))
+    expect((await readLossReviewCase(jobUuid, database))?.board6).toBeNull()
+    expect(await saveLossReviewAction(await request())).toEqual({ ok: true, revision: 1 })
+    const before = await readLossReviewCase(jobUuid, database)
+    const board6 = { sourceAsOf: '2026-11-25', tables: [{
+      heads: ['Job#', 'Customer', 'Address', 'Value', 'Lost on', 'Admin effort', 'Customer contacts', 'Our contacts', 'Recorded reason / evidence', 'Review step'],
+      rows: [['SYN-410', 'Saved Board customer', 'Saved Board address', '$1,234', '24 Nov', '12 d open · 3 notes · rec n/a', 'C 0 / E 1 / S n/a', 'n/a', 'Original source note', 'Source review required']], ids: [['SYN-410']],
+    }] }
+    await importLossReviewPacket(parseSavedPacket(packet(), { ...mapping, board6 }, { sourceReference: 'Fictional Board 6 packet', coverage: 'Synthetic saved Board 6' }), admin, database)
+    const after = await readLossReviewCase(jobUuid, database)
+    expect(after?.board6).toEqual({ sourceAsOf: '2026-11-25', cells: ['SYN-410', 'Saved Board customer', 'Saved Board address', '$1,234', '24 Nov', '12 d open · 3 notes · rec n/a', 'C 0 / E 1 / S n/a', 'n/a', 'Original source note', 'Source review required'] })
+    expect(after?.legacy).toEqual(before?.legacy)
+    expect(after?.decision).toEqual(before?.decision)
+    expect(after?.history).toEqual(before?.history)
+  })
   it('serializes competing reviews and makes retries idempotent without another audit event', async () => {
     await importPacket()
     const first = await request(), second = { ...first, requestId: randomUUID() }
