@@ -37,14 +37,21 @@ const defaults = {
 }
 export type OpsDependencies = typeof defaults
 
-class RequestError extends Error {}
+class RequestError extends Error {
+  constructor(message: string, readonly reason: 'content-type' | 'body-limit' | 'body-missing' | 'invalid-text' | 'request' = 'request') { super(message) }
+}
 class AccessError extends Error {}
+
+const diagnosticRequestTypes = new Map([
+  ['', 'missing'], ['application/jwt', 'jwt'], ['text/plain', 'text'], ['application/json', 'json'],
+  ['application/x-www-form-urlencoded', 'form-urlencoded'], ['multipart/form-data', 'multipart'], ['application/octet-stream', 'binary'],
+])
 
 async function boundedBody(request: Request, limit: number): Promise<string> {
   const length = request.headers.get('content-length')
-  if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) throw new RequestError('Request is too large.')
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) throw new RequestError('Request is too large.', 'body-limit')
   const reader = request.body?.getReader()
-  if (!reader) throw new RequestError('A complete request is required.')
+  if (!reader) throw new RequestError('A complete request is required.', 'body-missing')
   const chunks: Uint8Array[] = []
   let size = 0
   try {
@@ -52,7 +59,7 @@ async function boundedBody(request: Request, limit: number): Promise<string> {
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > limit) throw new RequestError('Request is too large.')
+      if (size > limit) throw new RequestError('Request is too large.', 'body-limit')
       chunks.push(value)
     }
   } finally { await reader.cancel().catch(() => undefined) }
@@ -60,7 +67,7 @@ async function boundedBody(request: Request, limit: number): Promise<string> {
   let offset = 0
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
-  catch { throw new RequestError('Request text is invalid.') }
+  catch { throw new RequestError('Request text is invalid.', 'invalid-text') }
 }
 
 const headers = {
@@ -109,7 +116,7 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
       if (!config) return errorResponse(404, 'RGTools is not enabled.')
       try {
         const contentType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
-        if (contentType && !['application/jwt', 'text/plain', 'application/json'].includes(contentType)) throw new RequestError('A signed ServiceM8 event is required.')
+        if (contentType && !['application/jwt', 'text/plain', 'application/json'].includes(contentType)) throw new RequestError('A signed ServiceM8 event is required.', 'content-type')
         const launch = deps.verifyLaunch(await boundedBody(request, 16384), config, deps.now())
         const actor = await deps.actor(launch.staffUuid)
         if (!actor) throw new AccessError()
@@ -121,7 +128,13 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         const screen = await navigationScreen(navigation)
         return Response.json({ eventResponse: deps.render(screen, context) }, { headers })
       } catch (error) {
-        if (error instanceof RequestError) return errorResponse(400, error.message)
+        if (error instanceof RequestError) {
+          if (process.env.OPS_DASHBOARD_DIAGNOSTICS === 'true') {
+            const contentType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
+            console.warn('[DEBUG-rg413-native]', { reason: error.reason, requestType: diagnosticRequestTypes.get(contentType) ?? 'other' })
+          }
+          return errorResponse(400, error.message)
+        }
         if (error instanceof AccessError || error instanceof OpsAuthError) return errorResponse(403, 'Open RGTools from an authorised ServiceM8 account and staff login.')
         return errorResponse(503, 'The dashboard could not load. No source data was changed.')
       }

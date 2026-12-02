@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/db', () => ({ db: {} }))
 import { createOpsHandlers, type OpsDependencies } from '../controller'
 import { renderOpsScreen } from '../html'
@@ -33,6 +33,60 @@ function fixture(overrides: Partial<OpsDependencies> = {}) {
 }
 const launchRequest = (body = 'fictional-token') => new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', { method: 'POST', headers: { 'Content-Type': 'application/jwt' }, body })
 const formRequest = (values: Record<string, string>) => new Request('https://www.rgtools.co.nz/api/ops-dashboard/view', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) })
+
+describe('native request diagnostics', () => {
+  beforeEach(() => {
+    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', 'false')
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  })
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
+
+  it('stays quiet by default and preserves the request rejection', async () => {
+    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', undefined)
+    const { deps, handlers } = fixture()
+    const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'fictional-private-token',
+    }))
+    expect(response.status).toBe(400)
+    expect(await response.text()).toBe('A signed ServiceM8 event is required.')
+    expect(console.warn).not.toHaveBeenCalled()
+    expect(deps.verifyLaunch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['application/x-www-form-urlencoded; charset=utf-8', 'form-urlencoded'],
+    ['application/fictional-private-header', 'other'],
+  ])('reports only a fixed category for rejected content type %s', async (contentType, category) => {
+    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', 'true')
+    const { deps, handlers } = fixture()
+    const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
+      method: 'POST', headers: { 'Content-Type': contentType, 'X-Private-Header': 'fictional-private-header' }, body: 'fictional-private-token',
+    }))
+    expect(response.status).toBe(400)
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith('[DEBUG-rg413-native]', { reason: 'content-type', requestType: category })
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain('fictional-private')
+    expect(deps.verifyLaunch).not.toHaveBeenCalled()
+    expect(deps.actor).not.toHaveBeenCalled()
+    expect(deps.issueSession).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['body-missing', undefined, {}],
+    ['body-limit', 'fictional-private-token', { 'Content-Length': '16385' }],
+    ['invalid-text', new Uint8Array([255, 254]), {}],
+  ] as const)('distinguishes %s without reading private sources', async (reason, body, extraHeaders) => {
+    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', 'true')
+    const { deps, handlers } = fixture()
+    const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
+      method: 'POST', headers: { 'Content-Type': 'application/jwt', ...extraHeaders }, body,
+    }))
+    expect(response.status).toBe(400)
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith('[DEBUG-rg413-native]', { reason, requestType: 'jwt' })
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain('fictional-private')
+    expect(deps.verifyLaunch).not.toHaveBeenCalled()
+    expect(deps.actor).not.toHaveBeenCalled()
+  })
+})
 
 describe('Ops Dashboard staff and domain boundary', () => {
   it('admits mapped staff to home and Work Orders without granting Loss Review access', async () => {
