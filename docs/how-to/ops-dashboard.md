@@ -6,8 +6,8 @@ After activation, open **ServiceM8 → Add-ons → RGTools**. The shared home li
 - **Loss Review** — source evidence, suggestions and human-reviewed loss reasons.
 - **Quote Tracker** — tracked quote metrics, engagement, filtered lists and quote details.
 
-Production deployment, OAuth and native Work Orders/Loss Review navigation are verified.
-Quote Tracker and the simplified home are prepared for the next release. Existing linked staff and
+Production deployment, OAuth and all three native dashboards were verified on 3 December 2026
+in the linked administrator session. Existing linked staff and
 administrators can use Work Orders. Loss Review initially requires administrator
 access, including Roxy's authorised user. Your ServiceM8 user identifies you automatically;
 there is no second RGTools staff sign-in. An administrator must link your existing user
@@ -39,8 +39,8 @@ or **Keep Unknown**, then preview before **Save decision**. Edits and previews d
 save automatically. Existing decisions remain in history. A changed source or competing
 review can reject a stale save while retaining the draft for comparison.
 
-Open Loss Review through **Add-ons → RGTools**; the next registration update removes
-the duplicate **Review loss** shortcut from individual job menus.
+Open Loss Review through **Add-ons → RGTools**. The duplicate **Review loss** shortcut
+has been removed from individual job menus.
 When the ten-minute session expires, the
 current draft stays on screen and saving is disabled. Keep that page open to copy any
 unsaved text, then reopen RGTools from ServiceM8 and compare the current case before
