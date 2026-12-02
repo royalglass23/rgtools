@@ -1,6 +1,6 @@
-# Ops Dashboard ServiceM8 add-on
+# RGTools ServiceM8 add-on
 
-RG-412 provides one **Ops Dashboard** menu with **Work Orders** and **Loss Review**,
+RG-413 extends RG-412 with one **RGTools** menu containing **Work Orders** and **Loss Review**,
 plus a **Review loss** Job action opening the same review detail. This is a dedicated
 ServiceM8 presentation layer over existing RGTools data and domain services. It is a
 web-service-hosted add-on: the UI opens inside ServiceM8, while code and records stay
@@ -34,19 +34,39 @@ Native launches subsequently identify staff without a second RGTools credentials
 
 Launches require valid HS256 ServiceM8 signatures, the configured account, bounded
 issued time and a launch ID. A namespaced audit ID consumes each launch atomically.
-The signed staff UUID must match an existing `users.servicem8StaffUuid` whose current
-role is admin. There is no automatic user creation or grant. Follow-up requests recheck
+The signed staff UUID must match an existing `users.servicem8StaffUuid`. Existing
+mapped staff/admin users may open home and Work Orders. Loss Review list/detail,
+Job actions, versions, previews and saves require the current stored admin role,
+including Roxy's explicitly linked authorised user. Check each view/command before
+reading private data; hiding a destination is supplementary. There is no automatic
+user creation, name matching, role promotion or grant. Follow-up requests recheck
 that mapping and role; sessions expire after ten minutes. Internal session, preview
 and setup tokens use separate signing purposes. Sessions/previews travel in POST
 forms, never URL parameters or browser storage. The OAuth state is a separate,
 browser-bound setup token, not an operational dashboard session.
+
+Keep the internal `ops-dashboard` paths, event names and `OPS_DASHBOARD_*` configuration
+stable; RGTools is the public name. Preserve the single-account restriction because
+existing records are not partitioned into a general multi-tenant model. Internal
+`users.id` remains the review/audit actor identity; no schema migration is added.
+
+The genuine ServiceM8 callback shape still needs native acceptance evidence. The current
+verifier requires bounded `iat`/`jti` claims and a strict auth shape beyond the fields
+shown in the platform's basic sample. Do not claim fictional signed tests prove that
+contract, or relax replay/freshness checks speculatively during activation.
 
 ## Data and review boundaries
 
 Work Orders retains accepted Kanban publications, all five/eleven source columns,
 current material grouping/descriptions, search and pagination. It does not reactivate
 the retired local ProductEditor or recalculate staff planning values from raw jobs.
-Home/Apply reload accepted data; no new bot refresh, collection or schedule is added.
+Independent Table A/B page sizes use 5/10/20/50. Publication history/change detail
+reuse the same readers. A version POST reads only the current accepted publication;
+visible pages check about every 30 seconds. The explicit Request update command uses
+the existing Work Orders dispatch transport through a separately authorised adapter.
+The standalone NextAuth action uses that same transport with its existing guard.
+Acknowledgement is not completion and uncertain acceptance is not retried. No new
+collector, credential, schedule or Board 6 refresh trigger is added.
 
 Loss Review reads the same cases, observations, suggestions and human history. Source
 cells remain separate from suggestions and saved staff decisions. Confirm, Correct and
@@ -54,6 +74,19 @@ Keep Unknown use existing domain validation. Preview signs the exact proposed in
 and reviewer/session identity; Save rechecks role and delegates to the existing locked,
 idempotent decision transaction. Changed revisions/snapshots reject stale forms and
 retain the draft. Unknown cannot silently clear an established staff reason.
+
+Loss Review filters retain review state, outcome, search, page and page size through
+detail/preview/save/cancel. Bounded return navigation is separate from the signed
+decision input. Source-version checks retain an open review/preview and show a notice
+instead of replacing edits. Expiry disables requests while retaining the current DOM;
+users reopen RGTools through ServiceM8 and can copy their visible draft for comparison.
+
+Operational responses allow only the nonce-bound client script needed for version,
+refresh and expiry handling. No session/preview token is placed in a URL, browser
+storage or cookie. Initial native output can canonicalise its frame via a signed-session
+POST to the existing view endpoint before same-origin background requests; no broader
+CORS policy or public script route is required. This behaviour needs genuine native
+verification during separately authorised activation.
 
 Review saves change RGTools-owned decisions only. There is no ServiceM8 job/note/status
 write, message, reminder or queue/watermark operation. Existing staff values and all
@@ -85,6 +118,17 @@ node apps/web/tests/fixtures/loss-review-database.mjs http-ops
 fictional data. It checks both dashboards, exact source cells, preview/Confirm,
 idempotent retry, source refresh preserving the decision and current-role denial.
 It does not contact ServiceM8, automate a browser or prove native launch acceptance.
+
+The PR190 migration-fixture repair is checked by the existing CI command:
+
+```powershell
+node --test apps/web/tests/fixtures/kanban-security-evidence.checks.mjs
+```
+
+Its migration guard explicitly pins 76 contiguous reviewed entries with the exact
+0074/0075 Loss Review tail and safe index-matching tags. Stale/future/corrupt journals
+fail closed; loopback ownership/sentinel checks remain unchanged. A local check does
+not rerun remote PR190 CI or certify the browser security lane.
 
 Owning platform references: [manifest](https://developer.servicem8.com/docs/manifest-reference),
 [web-service add-ons](https://developer.servicem8.com/docs/web-service-hosted-add-ons),

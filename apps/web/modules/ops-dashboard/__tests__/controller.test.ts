@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/db', () => ({ db: {} }))
 import { createOpsHandlers, type OpsDependencies } from '../controller'
+import { renderOpsScreen } from '../html'
 import { reviewFixture, unknownValues } from '@/modules/loss-review/__tests__/ui-fixtures'
 import { LossReviewError, type SaveDecisionInput } from '@/modules/loss-review/domain'
 import type { OpsScreen } from '../contracts'
+import type { OpsActor } from '../store'
 
 const actor = { id: '41200000-0000-4000-8000-000000000001', name: 'Fictional reviewer', staffUuid: '41200000-0000-4000-8000-000000000002', role: 'admin' as const }
 const accountUuid = '41200000-0000-4000-8000-000000000003'
@@ -20,6 +22,9 @@ function fixture(overrides: Partial<OpsDependencies> = {}) {
     issueSession: vi.fn(() => 'session-token'), verifySession: vi.fn(() => session),
     issuePreview: vi.fn(() => 'bound-preview'), verifyPreview: vi.fn(() => input),
     latestWorkOrders: vi.fn(async () => null), latestLosses: vi.fn(async () => null), losses: vi.fn(async () => [row]),
+    workOrdersVersion: vi.fn(async () => 'work-version'), lossVersion: vi.fn(async () => 'loss-version'),
+    history: vi.fn(async () => ({ events: [], hasNext: false })), changes: vi.fn(async () => null),
+    refresh: vi.fn(async () => ({ ok: true as const, requestId: 'fictional-refresh' })),
     loss: vi.fn(async () => row), save: vi.fn(async () => ({ decision: { revision: 1 } })),
     render: vi.fn((screen: OpsScreen) => `<main>${screen.view}</main>`),
     now: () => new Date('2026-12-01T21:00:00.000Z'), ...overrides,
@@ -30,6 +35,77 @@ const launchRequest = (body = 'fictional-token') => new Request('https://www.rgt
 const formRequest = (values: Record<string, string>) => new Request('https://www.rgtools.co.nz/api/ops-dashboard/view', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) })
 
 describe('Ops Dashboard staff and domain boundary', () => {
+  it('admits mapped staff to home and Work Orders without granting Loss Review access', async () => {
+    const staff: OpsActor = { ...actor, role: 'staff' }
+    const { deps, handlers } = fixture({ actor: async () => staff })
+    expect((await handlers.launch(launchRequest())).status).toBe(200)
+    expect(deps.render).toHaveBeenCalledWith({ view: 'home' }, expect.objectContaining({ canReviewLosses: false }))
+    const response = await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view: 'work-orders' }))
+    expect(response.status).toBe(200)
+    expect(deps.latestWorkOrders).toHaveBeenCalledOnce()
+  })
+  it('denies every Loss Review command for mapped staff before reading cases or verifying previews', async () => {
+    const staff: OpsActor = { ...actor, role: 'staff' }
+    const { deps, handlers } = fixture({ actor: async () => staff })
+    const previewFields: Record<string, string> = {
+      command: 'preview', jobUuid: input.jobUuid, expectedRevision: String(input.expectedRevision), expectedSnapshotId: input.expectedSnapshotId,
+      requestId: input.requestId, action: input.action, decisionExplanation: input.explanation,
+      ...Object.fromEntries(Object.entries(input.values).filter(([key]) => key !== 'reviewerAndDate').map(([key, value]) => [key, value ?? ''])),
+    }
+    const deniedCommands: Array<Record<string, string>> = [
+      { command: 'navigate', view: 'loss-review' },
+      { command: 'navigate', view: 'loss-detail', jobUuid: row.jobUuid },
+      { command: 'version', view: 'loss-review' },
+      { command: 'save', previewToken: 'bound-preview' },
+      previewFields,
+    ]
+    for (const values of deniedCommands) expect((await handlers.view(formRequest({ session: 'session-token', ...values }))).status).toBe(403)
+    expect(deps.losses).not.toHaveBeenCalled(); expect(deps.loss).not.toHaveBeenCalled()
+    expect(deps.lossVersion).not.toHaveBeenCalled(); expect(deps.verifyPreview).not.toHaveBeenCalled()
+    expect(deps.save).not.toHaveBeenCalled()
+  })
+  it('denies a direct loss Job launch for staff before consuming the launch or reading the case', async () => {
+    const staff: OpsActor = { ...actor, role: 'staff' }
+    const { deps, handlers } = fixture({ actor: async () => staff,
+      verifyLaunch: () => ({ accountUuid, staffUuid: actor.staffUuid, replayId: actor.id, expiresAt: session.expiresAt, jobUuid: row.jobUuid }) })
+    expect((await handlers.launch(launchRequest())).status).toBe(403)
+    expect(deps.consume).not.toHaveBeenCalled(); expect(deps.loss).not.toHaveBeenCalled()
+  })
+  it('reads only accepted publication versions and dispatches only an explicit Work Orders update', async () => {
+    const staff: OpsActor = { ...actor, role: 'staff' }
+    const { deps, handlers } = fixture({ actor: async () => staff })
+    const version = await handlers.view(formRequest({ session: 'session-token', command: 'version', view: 'work-orders' }))
+    expect(version.status).toBe(200); expect(await version.json()).toEqual({ version: 'work-version' })
+    expect(deps.refresh).not.toHaveBeenCalled(); expect(deps.latestWorkOrders).not.toHaveBeenCalled()
+    const refresh = await handlers.view(formRequest({ session: 'session-token', command: 'refresh-work-orders' }))
+    expect(refresh.status).toBe(200); expect(await refresh.json()).toEqual({ ok: true, requestId: 'fictional-refresh' })
+    expect(deps.refresh).toHaveBeenCalledOnce()
+  })
+  it('rechecks removed staff links before version reads or update dispatch', async () => {
+    const { deps, handlers } = fixture({ actor: async () => null })
+    const commands: Array<Record<string, string>> = [{ command: 'version', view: 'work-orders' }, { command: 'refresh-work-orders' }]
+    for (const values of commands) {
+      expect((await handlers.view(formRequest({ session: 'session-token', ...values }))).status).toBe(403)
+    }
+    expect(deps.workOrdersVersion).not.toHaveBeenCalled(); expect(deps.refresh).not.toHaveBeenCalled()
+  })
+  it('loads publication history/change details using the authorised Work Orders view', async () => {
+    const { deps, handlers } = fixture()
+    const publication = '41200000-0000-4000-8000-000000000099'
+    expect((await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view: 'work-orders', historyPage: '2', publication, changePage: '3' }))).status).toBe(200)
+    expect(deps.history).toHaveBeenCalledWith(2)
+    expect(deps.changes).toHaveBeenCalledWith(publication)
+  })
+  it('retains bounded list context across preview-only saves without adding decision fields', async () => {
+    const { deps, handlers } = fixture()
+    const response = await handlers.view(formRequest({ session: 'session-token', command: 'save', previewToken: 'bound-preview',
+      returnQ: 'fictional job', returnReviewState: 'Confirmed', returnOutcome: 'Lost', returnPage: '2', returnPageSize: '10' }))
+    expect(response.status).toBe(200)
+    expect(deps.save).toHaveBeenCalledWith(input, { id: actor.id, name: actor.name })
+    expect(deps.render).toHaveBeenCalledWith(expect.objectContaining({ returnTo: {
+      view: 'loss-review', q: 'fictional job', reviewState: 'Confirmed', outcome: 'Lost', page: 2, pageSize: 10,
+    } }), expect.any(Object))
+  })
   it('keeps disabled routes closed before reading private sources', async () => {
     const { deps, handlers } = fixture({ config: () => null })
     expect((await handlers.launch(launchRequest())).status).toBe(404)
@@ -52,6 +128,15 @@ describe('Ops Dashboard staff and domain boundary', () => {
     expect(response.status).toBe(200); expect(response.headers.get('location')).toBeNull()
     expect(await response.json()).toEqual({ eventResponse: '<main>home</main>' })
     expect(deps.issueSession).toHaveBeenCalledWith(expect.objectContaining({ userId: actor.id, staffUuid: actor.staffUuid }), config, expect.any(Date))
+  })
+  it('renders a real home using a nonce accepted by the renderer and matching the response CSP', async () => {
+    const { handlers } = fixture({ render: renderOpsScreen })
+    const response = await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view: 'home' }))
+    expect(response.status).toBe(200)
+    const html = await response.text()
+    const nonce = html.match(/<script nonce="([A-Za-z0-9_-]+)"/)?.[1]
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    expect(response.headers.get('content-security-policy')).toContain(`script-src 'nonce-${nonce}'`)
   })
   it('rechecks the linked staff user on every navigation before source reads', async () => {
     const { deps, handlers } = fixture({ actor: async () => null })

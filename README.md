@@ -30,7 +30,7 @@ eleven columns, search and independent pagination.
 
 | Area | What it does |
 | --- | --- |
-| **Ops Dashboard** | One prepared ServiceM8 add-on home for Work Orders and Loss Review, with shared navigation and protected human review. Reuses existing RGTools data behind the embedded screens. Default-off; registration, deployment and live activation remain pending. [Guide](docs/how-to/ops-dashboard.md). |
+| **RGTools in ServiceM8** | One prepared add-on home for Work Orders and Loss Review. Linked ServiceM8 staff use Work Orders without another login; Loss Review stays restricted to Roxy/admin access. Reuses existing data and review history, with dashboard refresh/history/filter controls. Default-off; deployment, registration and genuine native-launch verification remain pending. [Guide](docs/how-to/ops-dashboard.md). |
 | **Dashboard** | Opens the main operations dashboard after sign-in. Its submenu groups Roxy Dashboard, Quote tracking and Work Orders. |
 | **Roxy Dashboard** | ServiceM8 Job Progress register, restricted to Admins and the configured Roxy user ID. Keeps job-edit periods, upcoming bookings and pagination; Diary-based activity and follow-up remain unverified. |
 | **Work Orders dashboard** | Displays complete snapshots published directly by Kanban bot, preserving the exact columns, search, independent pagination and material previews. Request update acknowledges webhook dispatch; new publications load automatically in visible tabs. Read-only publication history records actual row and field changes. Requires the [server-side publisher setup](docs/dev/kanban-published-output.md); installing code alone does not establish a live connection. See [dashboard guide](docs/how-to/work-order-dashboard.md). |

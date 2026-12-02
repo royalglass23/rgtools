@@ -39,11 +39,17 @@ async function main() {
   const jobUuid = randomUUID(), number = `OPS-FICTIONAL-${marker}`
   packet.cases[0].jobUuid = jobUuid; packet.cases[0].jobNumber = number; packet.cases[0].board6[0] = number
   const workOrders = { ...publicationFixture(), publicationId: randomUUID(), sourceAsOf: packet.sourceAsOf, generatedAt: packet.generatedAt }
+  workOrders.tables.jobs = Array.from({ length: 6 }, (_, index) => ({ id: `fictional-work-${index}`, cells: [...workOrders.tables.jobs[0].cells] }))
+  workOrders.tables.products = Array.from({ length: 6 }, (_, index) => ({ id: `fictional-product-${index}`, cells: [...workOrders.tables.products[0].cells] }))
+  for (let index = 1; index < 6; index++) {
+    workOrders.tables.jobs[index].cells[0] = `HTTP-FICTIONAL-${index}`
+    workOrders.tables.products[index].cells[0] = `HTTP-FICTIONAL-${index}\nFictional Customer\nExample Road`
+  }
   mkdirSync(evidence, { recursive: true })
   const log = openSync(path.join(evidence, 'http-app.log'), 'w')
   const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3060'], {
     cwd: web, windowsHide: true, stdio: ['ignore', log, log],
-    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin, OPS_DASHBOARD_APP_ID: 'fictional-ops-app' },
+    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin, OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '' },
   })
   const request = (route: string, options: RequestInit = {}) => fetch(base + route, { ...options, redirect: 'manual' })
   function token(staff = linkedStaff, jti = randomUUID(), age = 0, eventName = 'ops_dashboard_menu', job?: string) {
@@ -77,17 +83,28 @@ async function main() {
     }
     const manifest = await request('/api/ops-dashboard/manifest'); assert.equal(manifest.status, 200)
     const declared = await manifest.json() as { name: string; menuItems: unknown[]; actions: unknown[] }
-    assert.equal(declared.name, 'Ops Dashboard'); assert.equal(declared.menuItems.length, 1); assert.equal(declared.actions.length, 1)
+    assert.equal(declared.name, 'RGTools'); assert.equal(declared.menuItems.length, 1); assert.equal(declared.actions.length, 1)
     assert.equal((await request('/favicon-royalglass.png')).status, 200)
     assert.equal((await publish(workOrders)).status, 200); assert.equal((await publish(packet)).status, 200)
     assert.equal((await launch('invalid.signature.token')).status, 403)
-    assert.equal((await launch(token(restrictedStaff))).status, 403)
+    const staffOpened = await launch(token(restrictedStaff)); assert.equal(staffOpened.status, 200)
+    const staffHome = (await staffOpened.json() as { eventResponse: string }).eventResponse
+    assert.deepEqual([...document(staffHome).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders'])
+    const staffSession = findForm(staffHome, targetView('work-orders')).get('session')!
+    const staffCommand = (values: Record<string, string>) => view(new URLSearchParams({ session: staffSession, ...values }))
+    assert.equal((await staffCommand({ command: 'navigate', view: 'work-orders' })).status, 200)
+    const forbiddenCommands: Record<string, string>[] = [
+      { command: 'navigate', view: 'loss-review' }, { command: 'navigate', view: 'loss-detail', jobUuid },
+      { command: 'version', view: 'loss-review' }, { command: 'save', previewToken: 'forged-preview' },
+    ]
+    for (const values of forbiddenCommands) assert.equal((await staffCommand(values)).status, 403)
+    assert.equal((await launch(token(restrictedStaff, randomUUID(), 0, 'ops_loss_review', jobUuid))).status, 403)
     assert.equal((await launch(token(randomUUID()))).status, 403)
     assert.equal((await launch(token(linkedStaff, randomUUID(), 600))).status, 403)
     const signed = token(), opened = await launch(signed); assert.equal(opened.status, 200)
     assert.equal((await launch(signed)).status, 409)
     const home = (await opened.json() as { eventResponse: string }).eventResponse
-    assert.equal(document(home).querySelector('h1')?.textContent, 'Ops Dashboard')
+    assert.equal(document(home).querySelector('h1')?.textContent, 'RGTools')
     assert.deepEqual([...document(home).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders', 'Loss Review'])
     const mixedMenu = await launch(token(linkedStaff, randomUUID(), 0, 'OpS_DaShBoArD_MeNu'))
     assert.equal(mixedMenu.status, 200)
@@ -96,24 +113,51 @@ async function main() {
     assert.match((await mixedJob.json() as { eventResponse: string }).eventResponse, new RegExp(number))
     const workResponse = await view(findForm(home, targetView('work-orders'))); assert.equal(workResponse.status, 200)
     const workHtml = await workResponse.text()
+    assert.equal(document(workHtml).querySelectorAll('table[aria-label="Every work order"] tbody tr').length, 5)
+    const adminSession = findForm(home, targetView('work-orders')).get('session')!
+    const command = (values: Record<string, string>) => view(new URLSearchParams({ session: adminSession, ...values }))
+    const workVersion = await command({ command: 'version', view: 'work-orders' })
+    assert.equal(workVersion.status, 200); assert.equal((await workVersion.json()).version, workOrders.publicationId)
+    const refresh = await command({ command: 'refresh-work-orders' })
+    assert.equal(refresh.status, 200)
+    assert.equal((await refresh.json()).ok, false, 'No real webhook is configured or invoked by the HTTP fixture')
+    const independentlyPaged = await command({ command: 'navigate', view: 'work-orders', pageSize: '5', itemsPageSize: '10' })
+    assert.equal(independentlyPaged.status, 200)
+    const independentDocument = document(await independentlyPaged.text())
+    assert.equal(independentDocument.querySelectorAll('table[aria-label="Every work order"] tbody tr').length, 5)
+    assert.equal(independentDocument.querySelectorAll('table[aria-label="Due work order products"] tbody tr').length, 6)
+    const history = findForm(workHtml, form => form.querySelector(`input[name="publication"][value="${workOrders.publicationId}"]`) !== null)
+    const historyResponse = await view(history); assert.equal(historyResponse.status, 200)
+    assert.match(await historyResponse.text(), /Before|After/)
     const firstSourceRow = document(workHtml).querySelector('table[aria-label="Every work order"] tbody tr')
     assert.deepEqual([...firstSourceRow!.querySelectorAll('.source-text')].map(cell => cell.textContent), workOrders.tables.jobs[0].cells)
     const listResponse = await view(findForm(home, targetView('loss-review'))); assert.equal(listResponse.status, 200)
     const listSearch = findForm(await listResponse.text(), form => form.querySelector('input[name=q]') !== null)
     listSearch.set('q', number)
+    listSearch.set('reviewState', 'Needs review'); listSearch.set('outcome', 'Unknown')
     const filtered = await view(listSearch); assert.equal(filtered.status, 200)
     const detailRequest = findForm(await filtered.text(), targetView('loss-detail'))
     assert.equal(detailRequest.get('jobUuid'), jobUuid)
     const detail = await view(detailRequest); assert.equal(detail.status, 200)
     const detailHtml = await detail.text()
+    const returnToList = findForm(detailHtml, targetView('loss-review'))
+    assert.equal(returnToList.get('q'), number)
+    assert.equal(returnToList.get('reviewState'), 'Needs review'); assert.equal(returnToList.get('outcome'), 'Unknown')
+    const returnedList = await view(returnToList); assert.equal(returnedList.status, 200)
+    assert.equal(document(await returnedList.text()).querySelector<HTMLInputElement>('input[name=q]')?.value, number)
     const exact = document(detailHtml).querySelector('table[aria-label="Original Board 6 source row"] tbody tr')
     assert.deepEqual([...exact!.querySelectorAll('td')].map(cell => cell.textContent), packet.cases[0].board6)
     const confirm = findForm(detailHtml, form => form.querySelector('input[name=action][value=confirm]') !== null)
     confirm.set('evidenceId', 'fictional-feed-note'); confirm.set('acknowledgedEvidence', 'on')
+    const staffPreview = new URLSearchParams(confirm); staffPreview.set('session', staffSession)
+    assert.equal((await view(staffPreview)).status, 403)
     const preview = await view(confirm); assert.equal(preview.status, 200)
     assert.equal((await readLossReviewCase(jobUuid))?.decision, null)
     const save = findForm(await preview.text(), form => form.querySelector('input[name=command][value=save]') !== null)
-    assert.deepEqual([...save.keys()].sort(), ['command', 'previewToken', 'session'])
+    assert.ok(save.has('previewToken')); assert.equal(save.has('clientReason'), false)
+    assert.equal(save.get('returnQ'), number); assert.equal(save.get('returnReviewState'), 'Needs review')
+    const staffSave = new URLSearchParams(save); staffSave.set('session', staffSession)
+    assert.equal((await view(staffSave)).status, 403)
     const saved = await view(save); assert.equal(saved.status, 200); assert.match(await saved.text(), /Decision saved/)
     const retried = await view(save); assert.equal(retried.status, 200)
     const reviewed = await readLossReviewCase(jobUuid)
@@ -126,13 +170,21 @@ async function main() {
     const refreshed = await readLossReviewCase(jobUuid)
     assert.equal(JSON.stringify(refreshed?.decision), originalDecision); assert.equal(refreshed?.history.length, 1)
     assert.equal(refreshed?.board6?.cells[3], '$5,000'); assert.equal(refreshed?.needsRereview, true)
+    const lossVersion = await command({ command: 'version', view: 'loss-review' })
+    assert.equal(lossVersion.status, 200); assert.equal((await lossVersion.json()).version, newer.publicationId)
     await db.update(users).set({ role: 'staff' }).where(eq(users.id, adminId))
-    assert.equal((await view(findForm(home, targetView('work-orders')))).status, 403)
+    assert.equal((await view(findForm(home, targetView('work-orders')))).status, 200)
+    assert.equal((await view(findForm(home, targetView('loss-review')))).status, 403)
+    assert.equal((await view(save)).status, 403)
+    await db.update(users).set({ servicem8StaffUuid: null }).where(eq(users.id, staffId))
+    assert.equal((await staffCommand({ command: 'navigate', view: 'work-orders' })).status, 403)
     const result = { fictional: true, browserUsed: false, serviceM8Requests: 0, oneAddonTwoDashboards: true, verifiedStaffLaunch: true,
       roleAndReplayDenied: true, exactWorkOrdersAndBoard6Cells: true, previewBeforeSave: true, humanDecisionSavedOnce: true,
-      updatedSourcePreservedDecision: true, noCredentialsLoginRequiredForEmbeddedStaff: true, mixedCaseMenuAndJobEvents: true }
+      updatedSourcePreservedDecision: true, noCredentialsLoginRequiredForEmbeddedStaff: true, mixedCaseMenuAndJobEvents: true,
+      staffWorkOrdersAndLossIsolation: true, independentPageSizes: true, publicationHistory: true, acceptedVersionChecks: true,
+      unconfiguredRefreshMadeNoExternalRequest: true, mappingRevocation: true, lossListContextRetained: true }
     writeFileSync(path.join(evidence, 'http-acceptance.json'), JSON.stringify(result, null, 2))
-    console.log('RG412 HTTP acceptance PASS: signed ServiceM8 launch -> Ops Dashboard -> both source dashboards -> preview/Confirm -> idempotent save -> refreshed source preserves decision; demoted staff denied.')
+    console.log('RG413 HTTP acceptance PASS: RGTools signed staff launch -> permitted dashboards -> exact tables/history/filters -> preview/Confirm -> idempotent save; changed source retains decision, demotion retains Work Orders and denies losses, mapping revocation denies access.')
   } finally {
     if (app.exitCode === null) { app.kill(); await new Promise(resolve => app.once('exit', resolve)) }
     closeSync(log)

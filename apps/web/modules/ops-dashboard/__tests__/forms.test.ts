@@ -12,6 +12,23 @@ const previewFields = () => ({ session: 'capability', command: 'preview', jobUui
   action: 'keep_unknown', ...Object.fromEntries(Object.entries(emptyReviewValues()).filter(([key]) => key !== 'reviewerAndDate').map(([key, value]) => [key, value ?? ''])),
   decisionExplanation: 'No source body was supplied.' })
 describe('Ops Dashboard native POST contract', () => {
+  it('retains independent current dashboard pagination and bounded loss filters', () => {
+    expect(parseOpsSubmission(form({ session: 'capability', command: 'navigate', view: 'work-orders', pageSize: '5', itemsPageSize: '20', itemsPage: '3', historyPage: '2' })).command)
+      .toEqual({ kind: 'navigate', navigation: { view: 'work-orders', pageSize: 5, itemsPageSize: 20, itemsPage: 3, historyPage: 2 } })
+    expect(parseOpsSubmission(form({ session: 'capability', command: 'navigate', view: 'loss-review', reviewState: 'Confirmed', outcome: 'Lost', pageSize: '10' })).command)
+      .toEqual({ kind: 'navigate', navigation: { view: 'loss-review', reviewState: 'Confirmed', outcome: 'Lost', pageSize: 10 } })
+  })
+  it('parses versions/update commands without accepting arbitrary source operations', () => {
+    expect(parseOpsSubmission(form({ session: 'capability', command: 'version', view: 'loss-review' })).command).toEqual({ kind: 'version', view: 'loss-review' })
+    expect(parseOpsSubmission(form({ session: 'capability', command: 'refresh-work-orders' })).command).toEqual({ kind: 'refresh-work-orders' })
+    expect(() => parseOpsSubmission(form({ session: 'capability', command: 'refresh-work-orders', jobUuid: previewFields().jobUuid }))).toThrow()
+  })
+  it('keeps bounded return navigation separate from the signed review save', () => {
+    expect(parseOpsSubmission(form({ session: 'capability', command: 'save', previewToken: 'signed-preview', returnQ: 'R260001', returnPage: '3', returnPageSize: '5' })))
+      .toEqual({ session: 'capability', command: { kind: 'save', previewToken: 'signed-preview' }, returnTo: { view: 'loss-review', q: 'R260001', page: 3, pageSize: 5 } })
+    expect(() => parseOpsSubmission(form({ session: 'capability', command: 'navigate', view: 'loss-review', reviewState: 'Administrator' }))).toThrow()
+    expect(() => parseOpsSubmission(form({ session: 'capability', command: 'save', previewToken: 'signed-preview', returnOutcome: 'Invented' }))).toThrow()
+  })
   it('parses explicit navigation without putting the session in a URL', () => {
     expect(parseOpsSubmission(form({ session: 'capability', command: 'navigate', view: 'work-orders', q: 'saved source', page: '2', itemsPage: '3', pageSize: '50' })))
       .toEqual({ session: 'capability', command: { kind: 'navigate', navigation: { view: 'work-orders', q: 'saved source', page: 2, itemsPage: 3, pageSize: 50 } } })

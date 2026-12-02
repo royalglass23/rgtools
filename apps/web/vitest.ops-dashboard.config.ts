@@ -6,7 +6,7 @@ export default defineConfig({
   envDir: false,
   test: {
     environment: 'node', setupFiles: [],
-    include: ['modules/ops-dashboard/__tests__/*.test.ts', '__tests__/middleware.test.ts'],
+    include: ['modules/ops-dashboard/__tests__/*.test.ts', 'modules/kanban/__tests__/bot-refresh.test.ts', '__tests__/middleware.test.ts'],
     testTimeout: 10000,
   },
   resolve: { alias: [

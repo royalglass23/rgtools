@@ -15,7 +15,7 @@ describe('existing staff authorization and one-use launches', () => {
     const database = { select: vi.fn(() => ({ from: () => ({ where: () => ({ limit }) }) })) }
     expect(await resolveOpsActor(staffUuid, database as never)).toEqual(rows[0])
     rows[0].role = 'staff'
-    expect(await resolveOpsActor(staffUuid, database as never)).toBeNull()
+    expect(await resolveOpsActor(staffUuid, database as never)).toEqual(rows[0])
     rows.length = 0
     expect(await resolveOpsActor(staffUuid, database as never)).toBeNull()
     expect(database.select).toHaveBeenCalledTimes(3)

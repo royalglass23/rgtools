@@ -60,8 +60,8 @@ export function createOpsOAuth(overrides: Partial<typeof defaults> = {}) {
   return {
     async start(): Promise<Response> {
       const config = deps.config()
-      if (!config) return text(404, 'Ops Dashboard is not enabled.')
-      if (!config.appId) return text(503, 'Ops Dashboard add-on registration is not configured.')
+      if (!config) return text(404, 'RGTools is not enabled.')
+      if (!config.appId) return text(503, 'RGTools add-on registration is not configured.')
       const admin = await deps.currentAdmin()
       if (!admin || admin.role !== 'admin') return text(403, 'An existing RGTools administrator must connect this add-on.')
       const setup = issueOpsSetup(admin.id, config, deps.now())
@@ -71,9 +71,9 @@ export function createOpsOAuth(overrides: Partial<typeof defaults> = {}) {
     },
     async callback(request: Request): Promise<Response> {
       const config = deps.config()
-      if (!config) return text(404, 'Ops Dashboard is not enabled.')
+      if (!config) return text(404, 'RGTools is not enabled.')
       const clear = cookie('', config.baseUrl.startsWith('https:'), 0)
-      if (!config.appId) return text(503, 'Ops Dashboard add-on registration is not configured.', clear)
+      if (!config.appId) return text(503, 'RGTools add-on registration is not configured.', clear)
       try {
         const url = new URL(request.url)
         if (url.searchParams.getAll('code').length !== 1 || url.searchParams.getAll('state').length !== 1) return text(400, 'The ServiceM8 connection was not completed. Start setup again.', clear)
@@ -91,9 +91,9 @@ export function createOpsOAuth(overrides: Partial<typeof defaults> = {}) {
         const vendor = await boundedJson(await deps.fetch('https://api.servicem8.com/api_1.0/vendor.json', {
           redirect: 'error', signal: AbortSignal.timeout(10000), headers: { Authorization: `Bearer ${token.access_token}`, Accept: 'application/json' },
         }))
-        if (!Array.isArray(vendor) || vendor.length !== 1 || vendor[0]?.uuid?.toLowerCase() !== config.accountUuid.toLowerCase()) return text(403, 'This ServiceM8 account is not authorised for Ops Dashboard.', clear)
+        if (!Array.isArray(vendor) || vendor.length !== 1 || vendor[0]?.uuid?.toLowerCase() !== config.accountUuid.toLowerCase()) return text(403, 'This ServiceM8 account is not authorised for RGTools.', clear)
         const recorded = await deps.record(setup.replayId, admin.id, config.accountUuid)
-        return text(recorded ? 200 : 409, recorded ? 'Ops Dashboard connected. Return to ServiceM8 and open Add-ons → Ops Dashboard.' : 'This connection was already recorded. Return to ServiceM8.', clear)
+        return text(recorded ? 200 : 409, recorded ? 'RGTools connected. Return to ServiceM8 and open Add-ons → RGTools.' : 'This connection was already recorded. Return to ServiceM8.', clear)
       } catch {
         return text(400, 'The ServiceM8 connection could not be verified. Start setup again; do not paste credentials into chat.', clear)
       }

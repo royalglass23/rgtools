@@ -1,0 +1,114 @@
+// Static, nonce-authorised script. Operational capabilities remain in POST bodies.
+export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
+  const body = document.body;
+  const status = document.querySelector('[data-ops-status]');
+  const expiresAt = Number(body.dataset.sessionExpiresAt) * 1000;
+  let expired = false;
+  let checking = false;
+  let requesting = false;
+  let submitting = false;
+  let disposed = false;
+  let interval;
+  function announce(message) { if (status) status.textContent = message; }
+  function expire() {
+    if (disposed) return;
+    expired = true;
+    announce('Your access session expired. Your draft stays on this page. Copy any unsaved text, then reopen RGTools from ServiceM8 before continuing.');
+    document.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  }
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) { expire(); return; }
+  const expiryTimer = setTimeout(expire, Math.min(expiresAt - Date.now(), 2147483647));
+  const bootstrap = document.querySelector('[data-ops-bootstrap]');
+  if (bootstrap && new URL(bootstrap.action).origin !== location.origin) { bootstrap.submit(); return; }
+  async function request(form) {
+    const target = new URL(form.action);
+    if (target.origin !== location.origin || target.pathname !== '/api/ops-dashboard/view' || target.search || target.hash) throw new Error('Unapproved dashboard endpoint');
+    const response = await fetch(target.toString(), {
+      method: 'POST', credentials: 'omit', mode: 'same-origin', redirect: 'error',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(new FormData(form)), signal: AbortSignal.timeout(15000)
+    });
+    if (response.status === 403) { if (!disposed) expire(); throw new Error('Dashboard session unavailable'); }
+    return response;
+  }
+  async function post(form) {
+    const response = await request(form);
+    if (!response.ok) throw new Error('Dashboard request unavailable');
+    return response.json();
+  }
+  async function navigate(form) {
+    if (expired || submitting || requesting) return;
+    submitting = true;
+    const buttons = Array.from(form.querySelectorAll('button')).filter(button => !button.disabled);
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      const response = await request(form);
+      if (disposed || expired) return;
+      if ((!response.ok && ![400, 409].includes(response.status)) || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Dashboard could not complete');
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      if (!page.body.dataset.opsView || disposed || expired) throw new Error('Dashboard response unavailable');
+      page.querySelectorAll('script').forEach(script => script.remove());
+      clearTimeout(expiryTimer);
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', check);
+      disposed = true;
+      document.title = page.title;
+      body.replaceWith(document.importNode(page.body, true));
+      start();
+    } catch {
+      if (!expired && !disposed) announce('The request could not complete. Your draft is retained; check the saved review before retrying.');
+    } finally {
+      submitting = false;
+      if (!disposed && !expired) buttons.forEach(button => { button.disabled = false; });
+    }
+  }
+  const version = document.querySelector('[data-ops-version]');
+  const reload = document.querySelector('[data-ops-reload]');
+  const baseline = body.dataset.sourceVersion || null;
+  async function check() {
+    if (expired || disposed || checking || submitting || requesting || document.visibilityState !== 'visible' || !version) return;
+    if (Date.now() >= expiresAt) { expire(); return; }
+    checking = true;
+    try {
+      const result = await post(version);
+      if (expired || disposed || submitting || requesting || document.visibilityState !== 'visible' || !Object.prototype.hasOwnProperty.call(result, 'version') || !(result.version === null || typeof result.version === 'string')) return;
+      if (result.version !== baseline) {
+        if (body.dataset.opsView === 'loss-detail' || document.querySelector('.review-form')) announce('Updated Kanban Board 6 data is available. Your review draft is retained; save or cancel it before the view updates.');
+        else if (reload) await navigate(reload);
+      }
+    } catch { /* Keep the current data and drafts; the next visible check may succeed. */ }
+    finally { checking = false; }
+  }
+  if (version) {
+    interval = setInterval(check, 30000);
+    document.addEventListener('visibilitychange', check);
+  }
+  body.addEventListener('submit', event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (expired || disposed) { event.preventDefault(); return; }
+    if (form.hasAttribute('data-ops-refresh')) return;
+    event.preventDefault();
+    void navigate(form);
+  });
+  const refresh = document.querySelector('[data-ops-refresh]');
+  if (refresh) refresh.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (expired || requesting) return;
+    requesting = true;
+    const button = refresh.querySelector('button');
+    if (button) { button.disabled = true; button.textContent = 'Requesting…'; }
+    announce('Requesting update…');
+    try {
+      const result = await post(refresh);
+      if (!expired) announce(result.ok === true
+        ? 'Update requested. Current rows remain available; new publications load automatically while this page is visible.'
+        : typeof result.error === 'string' ? result.error : 'Update request acceptance could not be confirmed. Check the bot before retrying.');
+    } catch {
+      if (!expired) announce('Update request acceptance could not be confirmed. Existing rows remain available; check the bot before retrying.');
+    } finally {
+      requesting = false;
+      if (button) { button.disabled = expired; button.textContent = 'Request update'; }
+    }
+  });
+})();`

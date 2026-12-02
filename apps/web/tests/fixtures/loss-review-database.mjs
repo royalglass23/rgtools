@@ -20,7 +20,7 @@ const pgBin = process.platform === 'win32' ? 'C:/Program Files/PostgreSQL/18/bin
 const environment = Object.fromEntries(['SystemRoot', 'WINDIR', 'ComSpec', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'].filter(key => process.env[key]).map(key => [key, process.env[key]]))
 function command(name, args, input) {
   const result = spawnSync(path.join(pgBin, name + (process.platform === 'win32' ? '.exe' : '')), args, {
-    input, env: environment, encoding: 'utf8', windowsHide: true, timeout: 60000,
+    input, env: environment, encoding: 'utf8', windowsHide: true, timeout: name === 'pg_ctl' ? 330000 : 60000,
     ...(name === 'pg_ctl' ? { stdio: 'ignore' } : {}),
   })
   if (result.error || result.status !== 0) throw new Error(`${name} failed: ${result.error?.message ?? result.stderr}`)
@@ -53,7 +53,7 @@ function prepare() {
     command('initdb', ['-D', data, '-U', 'rg410', '--auth=trust', '--encoding=UTF8', '--locale=C'])
   }
   const status = spawnSync(path.join(pgBin, `pg_ctl${process.platform === 'win32' ? '.exe' : ''}`), ['-D', data, 'status'], { env: environment, windowsHide: true, encoding: 'utf8' })
-  if (status.status !== 0) command('pg_ctl', ['-D', data, '-l', path.join(directory, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${port}`, '-w', 'start'])
+  if (status.status !== 0) command('pg_ctl', ['-D', data, '-l', path.join(directory, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${port}`, '-t', '300', '-w', 'start'])
   if (query('SELECT current_user || \'|\' || host(inet_server_addr()) || \'|\' || inet_server_port();', 'postgres') !== `rg410|127.0.0.1|${port}`) throw new Error('Unexpected fixture server')
   const exists = query(`SELECT datname FROM pg_database WHERE datname='${database}';`, 'postgres')
   if (!exists) {

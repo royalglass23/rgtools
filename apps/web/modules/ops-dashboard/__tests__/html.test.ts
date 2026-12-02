@@ -7,7 +7,7 @@ import { reviewFixture } from '@/modules/loss-review/__tests__/ui-fixtures'
 import { BOARD6_COLUMNS } from '@/modules/loss-review/board6'
 import { emptyReviewValues, type SaveDecisionInput } from '@/modules/loss-review/domain'
 
-const context = { session: 'session<&"value', actionUrl: 'https://www.rgtools.co.nz/api/ops-dashboard/view', reviewerName: 'Fictional reviewer' }
+const context = { session: 'session<&"value', actionUrl: 'https://www.rgtools.co.nz/api/ops-dashboard/view', reviewerName: 'Fictional reviewer', canReviewLosses: true, scriptNonce: 'trusted-render-nonce', sessionExpiresAt: 1900000000 }
 const documentFor = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 function nativeSubmission(element: HTMLFormElement) {
   const data = new FormData()
@@ -24,6 +24,11 @@ function previewInput(): SaveDecisionInput {
     explanation: 'I compared the source and prior decision.', acknowledgedEvidence: true }
 }
 describe('ServiceM8 native Ops Dashboard HTML', () => {
+  it('shows mapped staff only their permitted Work Orders destination', () => {
+    const document = documentFor(renderOpsScreen({ view: 'home' }, { ...context, canReviewLosses: false }))
+    expect([...document.querySelectorAll('main button')].map(button => button.textContent)).toEqual(['Work Orders'])
+    expect(document.querySelector('input[name=view][value=loss-review]')).toBeNull()
+  })
   it('posts to the absolute approved endpoint from the ServiceM8 embedded frame', () => {
     const document = documentFor(renderOpsScreen({ view: 'home' }, context))
     expect(document.querySelector('form')?.getAttribute('action')).toBe('https://www.rgtools.co.nz/api/ops-dashboard/view')
@@ -36,12 +41,13 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     const html = renderOpsScreen({ view: 'home' }, context)
     const document = documentFor(html)
     expect(document.querySelectorAll('main form')).toHaveLength(2)
-    expect(document.querySelector('h1')?.textContent).toBe('Ops Dashboard')
+    expect(document.querySelector('h1')?.textContent).toBe('RGTools')
     expect([...document.querySelectorAll('main button')].map(button => button.textContent)).toEqual(['Work Orders', 'Loss Review'])
     expect([...document.querySelectorAll('input[name=session]')].every(input => input.getAttribute('value') === context.session)).toBe(true)
     expect(html).toContain('https://platform.servicem8.com/sdk/1.0/sdk.css')
     expect(document.querySelector('iframe')).toBeNull()
-    expect(document.querySelector('script')).toBeNull()
+    expect(document.querySelectorAll('script')).toHaveLength(1)
+    expect(document.querySelector('script')?.getAttribute('nonce')).toBe(context.scriptNonce)
     expect(document.querySelector('form')?.getAttribute('action')).toBe(context.actionUrl)
     expect([...document.querySelectorAll('a')].some(link => link.href.includes('session'))).toBe(false)
   })
@@ -50,7 +56,9 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     const row = reviewFixture({ customer: attack, site: attack, suggestion: { ...emptyReviewValues(), explanation: attack },
       evidence: [{ sourceId: attack, text: attack, basis: attack, evidenceDate: null, sourceReference: attack, synthetic: false }] })
     const document = documentFor(renderOpsScreen({ view: 'loss-detail', row }, { ...context, session: attack, reviewerName: attack }))
-    expect(document.querySelectorAll('img,script,iframe')).toHaveLength(0)
+    expect(document.querySelectorAll('img,iframe')).toHaveLength(0)
+    expect(document.querySelectorAll('script')).toHaveLength(1)
+    expect(document.querySelector('script')?.textContent).not.toContain(attack)
     expect(document.querySelector('main')?.textContent).toContain(attack)
     expect(document.querySelector('input[name=session]')?.getAttribute('value')).toBe(attack)
     expect(document.querySelector('input[name=evidenceId]')?.getAttribute('value')).toBe(attack)
@@ -74,20 +82,54 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     expect(tables[1].textContent).toContain('Mirror sibling exact description')
     expect(tables[1].querySelectorAll('tbody td')[2].textContent).toBe('Exact waiting\nline')
     expect(tables[1].querySelectorAll('tbody td')[3].textContent).toBe('')
-    expect([...document.querySelectorAll('select[name=pageSize] option')].map(option => option.textContent)).toEqual(['25', '50', '100'])
+    expect([...document.querySelectorAll('select[name=pageSize] option')].map(option => option.textContent)).toEqual(['5', '10', '20', '50'])
+    expect([...document.querySelectorAll('select[name=itemsPageSize] option')].map(option => option.textContent)).toEqual(['5', '10', '20', '50'])
   })
   it('paginates the full Loss Review queue and navigates by UUID with all ten columns', () => {
-    const cases = Array.from({ length: 26 }, (_, index) => reviewFixture({ jobNumber: `SYN${index}`, jobUuid: `41200000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    const cases = Array.from({ length: 6 }, (_, index) => reviewFixture({ jobNumber: `SYN${index}`, jobUuid: `41200000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
       board6: { sourceAsOf: '2026-12-02', cells: [`SYN${index}`, 'Exact customer', 'Exact address', '', 'Date source', 'Effort source', '?', '', 'Source reason', 'Source step'] } }))
-    const document = documentFor(renderOpsScreen({ view: 'loss-review', cases, source: null, navigation: { view: 'loss-review', page: 2, pageSize: 25 } }, context))
+    const document = documentFor(renderOpsScreen({ view: 'loss-review', cases, source: null, navigation: { view: 'loss-review', page: 2, pageSize: 5 } }, context))
     expect([...document.querySelectorAll('th')].map(cell => cell.textContent)).toEqual([...BOARD6_COLUMNS])
     expect(document.querySelectorAll('tbody tr')).toHaveLength(1)
     const review = [...document.querySelectorAll('form')].find(element => element.querySelector('button')?.textContent === 'Review loss')!
-    expect(nativeSubmission(review as HTMLFormElement).command).toEqual({ kind: 'navigate', navigation: { view: 'loss-detail', jobUuid: cases[25].jobUuid } })
+    expect(nativeSubmission(review as HTMLFormElement).command).toMatchObject({ kind: 'navigate', navigation: { view: 'loss-detail', jobUuid: cases[5].jobUuid, returnTo: { view: 'loss-review', page: 2, pageSize: 5 } } })
     expect(document.querySelector('tbody')?.textContent).toContain('Source reason')
     expect(document.querySelector('tbody')?.textContent).toContain('Unreviewed suggestion:')
     expect(document.querySelector('tbody')?.textContent).toContain('Confirmed human reason: No confirmed decision')
     expect(document.body.textContent).toContain('Page 2 of 2')
+  })
+  it('keeps Table A and B pages and sizes independent', () => {
+    const publication = publicationFixture()
+    publication.tables.jobs = Array.from({ length: 7 }, (_, index) => ({ id: `job${index}`, cells: [`Job ${index}`, 'Customer', '', '', '?'] }))
+    publication.tables.products = Array.from({ length: 13 }, (_, index) => ({ id: `41200000-0000-4000-8000-${String(index + 1).padStart(12, '0')}:line`, cells: [`Job ${index}`, 'Balustrade source', '', '', '', '', '?', '', '', '', ''] }))
+    const document = documentFor(renderOpsScreen({ view: 'work-orders', latest: { version: 1, publication: { ...publication, schemaVersion: 1, board: 'work-orders', complete: true }, hash: 'fictional', receivedAt: '2026-12-02T00:00:00.000Z' }, navigation: { view: 'work-orders', page: 2, pageSize: 5, itemsPage: 1, itemsPageSize: 10 } }, context))
+    expect(document.querySelectorAll('table[aria-label="Every work order"] tbody tr')).toHaveLength(2)
+    expect(document.querySelectorAll('table[aria-label="Due work order products"] tbody tr')).toHaveLength(10)
+    const next = [...document.forms].find(form => form.querySelector('input[name=itemsPage][value="2"]'))!
+    expect(nativeSubmission(next).command).toMatchObject({ kind: 'navigate', navigation: { page: 2, pageSize: 5, itemsPage: 2, itemsPageSize: 10 } })
+  })
+  it('shows publication history and exact before/after change details', () => {
+    const event = { version: 1 as const, publisher: 'kanban-bot' as const, hash: 'fictional', publicationId: '41200000-0000-4000-8000-000000000020', sourceAsOf: '2026-12-02T00:00:00.000Z', generatedAt: '2026-12-02T00:01:00.000Z', receivedAt: '2026-12-02T00:02:00.000Z', outcome: 'published' as const, initial: false, tableCounts: { jobs: 7, products: 13 }, counts: { added: 0, removed: 0, changed: 1 }, changes: { added: [], removed: [], changed: [{ table: 'jobs' as const, id: 'job1', column: 3, label: 'Approx install date', before: 'Original\nsource', after: 'Revised & source' }] } }
+    const document = documentFor(renderOpsScreen({ view: 'work-orders', latest: null, navigation: { view: 'work-orders', publication: event.publicationId }, history: { events: [{ ...event, id: event.publicationId }], hasNext: true }, selected: event }, context))
+    expect(document.querySelector('section[aria-label="Publication changes"]')?.textContent).toContain('Original\nsource')
+    expect(document.querySelector('section[aria-label="Publication changes"]')?.textContent).toContain('Revised & source')
+    expect([...document.forms].some(form => form.querySelector('input[name=publication]')?.getAttribute('value') === event.publicationId)).toBe(true)
+    expect(document.body.textContent).toContain('Older publications')
+    expect(document.querySelector('form[data-ops-refresh] input[name=command]')?.getAttribute('value')).toBe('refresh-work-orders')
+  })
+  it('filters reviewed outcome/state and preserves the list context through detail and save', () => {
+    const row = reviewFixture({ legacy: { ...emptyReviewValues(), outcome: 'Lost' }, reviewState: 'Confirmed' })
+    const navigation = { view: 'loss-review' as const, q: 'Fictional', reviewState: 'Confirmed', outcome: 'Lost', page: 1, pageSize: 10 }
+    const document = documentFor(renderOpsScreen({ view: 'loss-review', source: null, cases: [row, reviewFixture({ jobUuid: '41200000-0000-4000-8000-000000000030', jobNumber: 'OTHER' })], navigation }, context))
+    expect(document.querySelectorAll('tbody tr')).toHaveLength(1)
+    const detail = [...document.forms].find(form => form.querySelector('button')?.textContent === 'Review loss')!
+    expect(nativeSubmission(detail).command).toMatchObject({ kind: 'navigate', navigation: { returnTo: navigation } })
+    const input = previewInput()
+    const preview = documentFor(renderOpsScreen({ view: 'loss-detail', row, returnTo: navigation, preview: { input, values: input.values, reviewState: 'Confirmed', token: 'bound-preview' } }, context))
+    const save = [...preview.forms].find(form => form.querySelector('input[name=command][value=save]'))!
+    expect(nativeSubmission(save)).toMatchObject({ returnTo: navigation, command: { kind: 'save', previewToken: 'bound-preview' } })
+    const back = [...preview.forms].find(form => form.querySelector('button')?.textContent === 'Back to Loss Review')!
+    expect(nativeSubmission(back).command).toEqual({ kind: 'navigate', navigation })
   })
   it('keeps source, suggested and confirmed reasons, legacy conflict and history separate', () => {
     const row = reviewFixture({ legacyConflict: true, needsRereview: true, inLatestPublication: false,

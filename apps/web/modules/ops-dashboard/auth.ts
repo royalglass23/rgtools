@@ -9,7 +9,7 @@ export interface OpsSession extends OpsIdentity { nonce: string; expiresAt: numb
 export interface OpsLaunch { accountUuid: string; staffUuid: string; jobUuid?: string; replayId: string; expiresAt: number }
 
 export class OpsAuthError extends Error {
-  constructor() { super('Invalid or expired Ops Dashboard authorization.'); this.name = 'OpsAuthError' }
+  constructor() { super('Invalid or expired RGTools authorization.'); this.name = 'OpsAuthError' }
 }
 function invalid(): never { throw new OpsAuthError() }
 function seconds(now: Date) {
