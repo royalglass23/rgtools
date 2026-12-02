@@ -7,7 +7,9 @@ web-service-hosted add-on: the UI opens inside ServiceM8, while code and records
 in the existing RGTools backend. It does not embed the normal dashboard/login page.
 The existing Office Agent/Draft reply add-on is separate and unchanged.
 
-The implementation is local, default-off and not registered or deployed to ServiceM8.
+Production code, private add-on registration and vendor-only OAuth are connected.
+Genuine native dashboard acceptance is still a separate release gate. Configuration
+remains default-off in environments without explicit setup.
 Source imports and live Board 6 publication are separate; an available screen does
 not establish an active feed or a populated Loss Review queue.
 
@@ -34,6 +36,9 @@ Native launches subsequently identify staff without a second RGTools credentials
 
 Launches require valid HS256 ServiceM8 signatures, the configured account, bounded
 issued time and a launch ID. A namespaced audit ID consumes each launch atomically.
+The callback permits ServiceM8's observed `application/x-www-form-urlencoded` label;
+its entire bounded body must still be the original compact JWT. Do not parse form
+fields or URL-decode the body before signature verification.
 The signed staff UUID must match an existing `users.servicem8StaffUuid`. Existing
 mapped staff/admin users may open home and Work Orders. Loss Review list/detail,
 Job actions, versions, previews and saves require the current stored admin role,

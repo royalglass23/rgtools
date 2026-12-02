@@ -5,7 +5,8 @@ After activation, open **ServiceM8 → Add-ons → RGTools**. The shared home li
 - **Work Orders** — current Kanban work orders and installation-readiness tables.
 - **Loss Review** — source evidence, suggestions and human-reviewed loss reasons.
 
-This add-on is prepared locally; it is not yet activated. Existing linked staff and
+Production deployment and OAuth connection are in place; native dashboard acceptance
+is still in progress. Existing linked staff and
 administrators can use Work Orders. Loss Review initially requires administrator
 access, including Roxy's authorised user. Your ServiceM8 user identifies you automatically;
 there is no second RGTools staff sign-in. An administrator must link your existing user

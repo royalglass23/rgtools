@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createHmac } from 'node:crypto'
+import { describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/db', () => ({ db: {} }))
 import { createOpsHandlers, type OpsDependencies } from '../controller'
+import { verifyOpsLaunch } from '../auth'
 import { renderOpsScreen } from '../html'
 import { reviewFixture, unknownValues } from '@/modules/loss-review/__tests__/ui-fixtures'
 import { LossReviewError, type SaveDecisionInput } from '@/modules/loss-review/domain'
@@ -34,56 +36,72 @@ function fixture(overrides: Partial<OpsDependencies> = {}) {
 const launchRequest = (body = 'fictional-token') => new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', { method: 'POST', headers: { 'Content-Type': 'application/jwt' }, body })
 const formRequest = (values: Record<string, string>) => new Request('https://www.rgtools.co.nz/api/ops-dashboard/view', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) })
 
-describe('native request diagnostics', () => {
-  beforeEach(() => {
-    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', 'false')
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-  })
-  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
+function signedNativeEvent(patch: Record<string, unknown> = {}, secret = config.appSecret): string {
+  const payload = { eventVersion: '1.0', eventName: 'ops_dashboard_menu', auth: { accountUUID: accountUuid, staffUUID: actor.staffUuid },
+    eventArgs: {}, iat: Math.floor(new Date('2026-12-01T21:00:00.000Z').getTime() / 1000), jti: 'fictional-native-launch', ...patch }
+  const body = [{ alg: 'HS256', typ: 'JWT' }, payload].map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+  return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`
+}
 
-  it('stays quiet by default and preserves the request rejection', async () => {
-    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', undefined)
-    const { deps, handlers } = fixture()
+describe('native callback transport', () => {
+  it.each(['application/x-www-form-urlencoded', 'application/x-www-form-urlencoded; charset=UTF-8'])('verifies the unchanged compact JWT under %s', async contentType => {
+    const verifyLaunch = vi.fn(verifyOpsLaunch)
+    const { deps, handlers } = fixture({ verifyLaunch })
+    const token = signedNativeEvent()
     const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'fictional-private-token',
+      method: 'POST', headers: { 'Content-Type': contentType }, body: token,
     }))
-    expect(response.status).toBe(400)
-    expect(await response.text()).toBe('A signed ServiceM8 event is required.')
-    expect(console.warn).not.toHaveBeenCalled()
-    expect(deps.verifyLaunch).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    expect(verifyLaunch).toHaveBeenCalledExactlyOnceWith(token, config, new Date('2026-12-01T21:00:00.000Z'))
+    expect(deps.actor).toHaveBeenCalledWith(actor.staffUuid)
+    expect(deps.consume).toHaveBeenCalledOnce()
+    expect(deps.issueSession).toHaveBeenCalledOnce()
   })
 
   it.each([
-    ['application/x-www-form-urlencoded; charset=utf-8', 'form-urlencoded'],
-    ['application/fictional-private-header', 'other'],
-  ])('reports only a fixed category for rejected content type %s', async (contentType, category) => {
-    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', 'true')
-    const { deps, handlers } = fixture()
+    ['wrong signature', (): string => signedNativeEvent({}, 'fictional-wrong-secret')],
+    ['wrong account', (): string => signedNativeEvent({ auth: { accountUUID: row.jobUuid, staffUUID: actor.staffUuid } })],
+    ['expired issue time', (): string => signedNativeEvent({ iat: 0 })],
+    ['missing launch ID', (): string => signedNativeEvent({ jti: undefined })],
+    ['form-wrapped token', (): string => new URLSearchParams({ event: signedNativeEvent() }).toString()],
+    ['unsigned body', (): string => '{}'],
+  ] as const)('rejects %s before staff or source reads', async (_label, body) => {
+    const { deps, handlers } = fixture({ verifyLaunch: verifyOpsLaunch })
     const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
-      method: 'POST', headers: { 'Content-Type': contentType, 'X-Private-Header': 'fictional-private-header' }, body: 'fictional-private-token',
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body(),
     }))
-    expect(response.status).toBe(400)
-    expect(console.warn).toHaveBeenCalledExactlyOnceWith('[DEBUG-rg413-native]', { reason: 'content-type', requestType: category })
-    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain('fictional-private')
-    expect(deps.verifyLaunch).not.toHaveBeenCalled()
+    expect(response.status).toBe(403)
     expect(deps.actor).not.toHaveBeenCalled()
+    expect(deps.consume).not.toHaveBeenCalled()
     expect(deps.issueSession).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['body-missing', undefined, {}],
-    ['body-limit', 'fictional-private-token', { 'Content-Length': '16385' }],
-    ['invalid-text', new Uint8Array([255, 254]), {}],
-  ] as const)('distinguishes %s without reading private sources', async (reason, body, extraHeaders) => {
-    vi.stubEnv('OPS_DASHBOARD_DIAGNOSTICS', 'true')
-    const { deps, handlers } = fixture()
+  it('still rejects an already consumed signed launch', async () => {
+    const { deps, handlers } = fixture({ verifyLaunch: verifyOpsLaunch, consume: async () => false })
     const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
-      method: 'POST', headers: { 'Content-Type': 'application/jwt', ...extraHeaders }, body,
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: signedNativeEvent(),
+    }))
+    expect(response.status).toBe(409)
+    expect(deps.issueSession).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'x'.repeat(16385), new Uint8Array([255, 254])])('retains bounded, complete UTF-8 body requirements', async body => {
+    const verifyLaunch = vi.fn(verifyOpsLaunch)
+    const { deps, handlers } = fixture({ verifyLaunch })
+    const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
     }))
     expect(response.status).toBe(400)
-    expect(console.warn).toHaveBeenCalledExactlyOnceWith('[DEBUG-rg413-native]', { reason, requestType: 'jwt' })
-    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain('fictional-private')
-    expect(deps.verifyLaunch).not.toHaveBeenCalled()
+    expect(verifyLaunch).not.toHaveBeenCalled()
+    expect(deps.actor).not.toHaveBeenCalled()
+  })
+
+  it('does not broaden the launch endpoint to other content types', async () => {
+    const { deps, handlers } = fixture({ verifyLaunch: verifyOpsLaunch })
+    const response = await handlers.launch(new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: signedNativeEvent(),
+    }))
+    expect(response.status).toBe(400)
     expect(deps.actor).not.toHaveBeenCalled()
   })
 })
