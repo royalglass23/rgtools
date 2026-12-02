@@ -12,6 +12,13 @@ const previewFields = () => ({ session: 'capability', command: 'preview', jobUui
   action: 'keep_unknown', ...Object.fromEntries(Object.entries(emptyReviewValues()).filter(([key]) => key !== 'reviewerAndDate').map(([key, value]) => [key, value ?? ''])),
   decisionExplanation: 'No source body was supplied.' })
 describe('Ops Dashboard native POST contract', () => {
+  it('accepts bounded read-only quote navigation and rejects quote operations or identities', () => {
+    expect(parseOpsSubmission(form({ session: 'capability', command: 'navigate', view: 'quote-tracker', trackedIn: '14', attentionPage: '2', activitySize: '20' })).command)
+      .toEqual({ kind: 'navigate', navigation: { view: 'quote-tracker', trackedIn: '14', attentionPage: 2, activitySize: 20 } })
+    for (const change of [{ quoteId: 'not-a-uuid' }, { quoteStatus: 'administrator' }, { trackedIn: '365' }, { quoteFrom: 'admin' }, { pageSize: '15' }, { expire: 'true' }]) {
+      expect(() => parseOpsSubmission(form({ session: 'capability', command: 'navigate', view: 'quote-detail', quoteId: '41200000-0000-4000-8000-000000000001', ...change }))).toThrow()
+    }
+  })
   it('retains independent current dashboard pagination and bounded loss filters', () => {
     expect(parseOpsSubmission(form({ session: 'capability', command: 'navigate', view: 'work-orders', pageSize: '5', itemsPageSize: '20', itemsPage: '3', historyPage: '2' })).command)
       .toEqual({ kind: 'navigate', navigation: { view: 'work-orders', pageSize: 5, itemsPageSize: 20, itemsPage: 3, historyPage: 2 } })
