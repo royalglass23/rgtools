@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept ServiceM8's observed `application/x-www-form-urlencoded` callback label while verifying the original bounded compact JWT without form parsing. Preserve signature, account/staff, freshness, replay and role checks. Remove temporary native-request diagnostics; add real-verifier transport regression tests. Production OAuth is connected; native dashboard acceptance remains a separate gate.
+
 - Prepare RG-413's RGTools ServiceM8 add-on using RG-412: mapped staff Work Orders access, administrator-only Loss Review on every read/save, current dashboard paging/history/refresh and review filters/context/draft protection. Preserve signed staff identity, existing data/schema and default-off activation. Repair PR190's isolated fixture migration pin to the reviewed 0074/0075 candidate while retaining fail-closed journal checks. Local candidate; no release or activation implied.
 
 - Prepare RG-412's ServiceM8 Ops Dashboard add-on: one home for Work Orders and Loss Review, signed staff launches, linked-admin access, shared native navigation and preview-bound human reviews using existing data/history. Include one-time vendor-only OAuth setup and isolated fictional verification. Default-off; no add-on registration, deployment, source activation, reminders or ServiceM8 business writes.
