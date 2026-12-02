@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prepare RG-415's native dashboard presentation repair: aligned Loss Review source cells and compact provenance, accessible material previews, and the existing RGTools visual hierarchy for Quote Tracker. Local candidate; native visual acceptance and release remain pending.
+
 - Release RG-414's read-only Quote Tracker inside ServiceM8 using current Quotes permissions and existing overview/list/detail readers. Remove repeated RGTools labels and the registered per-job Review loss action. All three native dashboards, quote period/list/detail/back/paging, Work Orders history and Loss Review filters passed administrator-session checks on 3 December 2026. Signed identity/session/role checks remain intact; real Board 6 data publication remains held for Roxy's direct approval.
 
 - Accept ServiceM8's observed `application/x-www-form-urlencoded` callback label while verifying the original bounded compact JWT without form parsing. Preserve signature, account/staff, freshness, replay and role checks. Remove temporary native-request diagnostics; add real-verifier transport regression tests. Production OAuth is connected; native dashboard acceptance remains a separate gate.

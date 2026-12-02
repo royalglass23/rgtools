@@ -37,6 +37,10 @@ describe('native read-only Quote Tracker dashboard', () => {
     expect(doc.body.textContent).toContain('Total value')
     expect(doc.body.textContent).toContain('$2,500.00')
     expect(doc.body.textContent).toContain('42/100')
+    expect(doc.querySelectorAll('.metric-grid .metric-button')).toHaveLength(8)
+    expect(doc.querySelector('.quote-progress .progress-count')).not.toBeNull()
+    expect(doc.querySelector('.quote-rows .engagement-details')?.hasAttribute('open')).toBe(false)
+    expect(doc.querySelector('.engagement-details summary')?.textContent).toBe('Engagement details')
     expect(doc.querySelector('img')).toBeNull()
     expect(doc.querySelectorAll('a')).toHaveLength(0)
     const detail = [...doc.forms].find(form => form.querySelector('input[name=view][value=quote-detail]'))!

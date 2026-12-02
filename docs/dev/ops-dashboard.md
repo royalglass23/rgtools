@@ -10,6 +10,12 @@ web-service-hosted add-on: the UI opens inside ServiceM8, while code and records
 in the existing RGTools backend. It does not embed the normal dashboard/login page.
 The existing Office Agent/Draft reply add-on is separate and unchanged.
 
+RG-415 is a local presentation repair against the existing RGTools visual system:
+table cells retain native table layout, material previews support hover/focus/tap,
+and quote metrics and activity use compact dashboard layouts. Source provenance
+remains available in a disclosure. Transport, permissions and domain readers stay
+unchanged. Release and native visual acceptance are separate pending gates.
+
 Production code, private add-on registration and vendor-only OAuth are connected.
 Native administrator launch, Work Orders search/paging/history, Loss Review filters
 and return navigation were verified on 3 December 2026 without a second sign-in.

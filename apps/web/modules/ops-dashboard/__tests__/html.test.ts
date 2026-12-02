@@ -24,6 +24,14 @@ function previewInput(): SaveDecisionInput {
     explanation: 'I compared the source and prior decision.', acknowledgedEvidence: true }
 }
 describe('ServiceM8 native Ops Dashboard HTML', () => {
+  it('keeps the loss source row as ten table cells and discloses publication metadata', () => {
+    const row = reviewFixture({ board6: { sourceAsOf: '2026-12-02', cells: ['Source 0', 'Source 1', 'Source 2', 'Source 3', 'Source 4', 'Source 5', 'Source 6', 'Source 7', 'Source 8', 'Source 9'] } })
+    const doc = documentFor(renderOpsScreen({ view: 'loss-detail', row }, context))
+    const cells = doc.querySelectorAll('table[aria-label="Original Board 6 source row"] tbody td')
+    expect(cells).toHaveLength(10)
+    expect([...cells].every(cell => !cell.classList.contains('source-text'))).toBe(true)
+    expect(doc.querySelector('details.source-details summary')?.textContent).toBe('Source and publication details')
+  })
   it('shows mapped staff only their permitted Work Orders destination', () => {
     const document = documentFor(renderOpsScreen({ view: 'home' }, { ...context, canReviewLosses: false }))
     expect([...document.querySelectorAll('main button')].map(button => button.textContent)).toEqual(['Work Orders'])
