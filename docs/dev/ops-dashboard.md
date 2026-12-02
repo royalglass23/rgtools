@@ -1,7 +1,7 @@
 # RGTools ServiceM8 add-on
 
 RG-413 extends RG-412 with one **RGTools** menu containing **Work Orders** and **Loss Review**.
-The next adapter release adds **Quote Tracker**, removes the per-job **Review loss**
+RG-414 adds **Quote Tracker**, removes the per-job **Review loss**
 registration and the two repeated RGTools labels inside the home. ServiceM8 keeps its
 own title; dashboard pages retain their Home navigation. Old signed job callbacks retain
 their existing bounded admin checks for compatibility. This is a dedicated
@@ -13,7 +13,8 @@ The existing Office Agent/Draft reply add-on is separate and unchanged.
 Production code, private add-on registration and vendor-only OAuth are connected.
 Native administrator launch, Work Orders search/paging/history, Loss Review filters
 and return navigation were verified on 3 December 2026 without a second sign-in.
-The Quote Tracker extension and registration removal need their own release acceptance. Configuration
+Quote Tracker period/list/detail/back/paging and the registered job-menu removal
+were also verified in the native administrator session on that date. Configuration
 remains default-off in environments without explicit setup.
 Source imports and live Board 6 publication are separate; an available screen does
 not establish an active feed or a populated Loss Review queue.
@@ -99,8 +100,8 @@ Operational responses allow only the nonce-bound client script needed for versio
 refresh and expiry handling. No session/preview token is placed in a URL, browser
 storage or cookie. Initial native output can canonicalise its frame via a signed-session
 POST to the existing view endpoint before same-origin background requests; no broader
-CORS policy or public script route is required. This behaviour needs genuine native
-verification during separately authorised activation.
+CORS policy or public script route is required. Native launch and subsequent dashboard
+navigation passed this transport in the authorised administrator session.
 
 Review saves change RGTools-owned decisions only. There is no ServiceM8 job/note/status
 write, message, reminder or queue/watermark operation. Existing staff values and all
