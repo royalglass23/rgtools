@@ -9,7 +9,8 @@
     "./schema-leads": "./src/schema-leads.ts",
     "./schema-ps-generator": "./src/schema-ps-generator.ts",
     "./schema-quote-movement": "./src/schema-quote-movement.ts",
-    "./schema-workorders": "./src/schema-workorders.ts"
+    "./schema-workorders": "./src/schema-workorders.ts",
+    "./schema-loss-review": "./src/schema-loss-review.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",
@@ -19,7 +20,7 @@
     "@neondatabase/serverless": "^1.1.0",
     "@next/env": "^16.2.6",
     "drizzle-orm": "^0.45.2",
-    "ws": "^8.21.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^20",

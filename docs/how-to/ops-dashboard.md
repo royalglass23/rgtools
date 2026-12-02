@@ -1,0 +1,44 @@
+# RGTools in ServiceM8
+
+After activation, open **ServiceM8 → Add-ons → RGTools**. The shared home lists the dashboards you may use:
+
+- **Work Orders** — current Kanban work orders and installation-readiness tables.
+- **Loss Review** — source evidence, suggestions and human-reviewed loss reasons.
+
+This add-on is prepared locally; it is not yet activated. Existing linked staff and
+administrators can use Work Orders. Loss Review initially requires administrator
+access, including Roxy's authorised user. Your ServiceM8 user identifies you automatically;
+there is no second RGTools staff sign-in. An administrator must link your existing user
+before first access; the add-on does not create users or grant access automatically.
+
+Choose a dashboard, search and use its page controls. **Home — RGTools** returns
+to your permitted dashboard list.
+The source dates show which accepted data you are viewing. An empty Loss Review queue
+means no review cases have reached that data store, not that no losses exist.
+
+Work Orders keeps independent Table A/B pages and 5/10/20/50 page sizes, material
+descriptions and publication history with before/after changes. **Request update**
+acknowledges that an update was requested; it does not mean collection has finished.
+If acceptance is uncertain, check the bot before requesting again. While the page is
+visible, it checks for a newer accepted publication about every 30 seconds. Opening,
+reloading or checking a publication does not start a bot run.
+
+Loss Review includes review-state/outcome filters and keeps your search, page and
+filters when returning from a review. Updated source data does not replace an open
+draft or preview; a notice lets you know newer data is available.
+
+In Loss Review, open **Review loss**, compare the confirmed staff decision with the
+unreviewed suggestion, and inspect evidence/source/date. Choose **Confirm**, **Correct**
+or **Keep Unknown**, then preview before **Save decision**. Edits and previews do not
+save automatically. Existing decisions remain in history. A changed source or competing
+review can reject a stale save while retaining the draft for comparison.
+
+The ServiceM8 Job action **Review loss** opens that job's saved review directly.
+A job without a saved review shows that it is unavailable; opening the action does
+not import the job or infer a loss reason. When the ten-minute session expires, the
+current draft stays on screen and saving is disabled. Keep that page open to copy any
+unsaved text, then reopen RGTools from ServiceM8 and compare the current case before
+entering the review again. Drafts are not automatically saved or stored in the browser.
+
+Saving a review updates the review record only. It does not change the ServiceM8 job,
+send messages or release held reminders. See the [review rules](loss-review.md).

@@ -6,4 +6,8 @@ describe('shared Dashboard submenu', () => {
     expect(sharedDashboardItems(false, true).map(i => i.href)).toEqual(['/dashboard/quotes', '/dashboard/work-orders'])
     expect(sharedDashboardItems(true, true).map(i => i.href)).toEqual(['/dashboard/roxy', '/dashboard/quotes', '/dashboard/work-orders'])
   })
+  it('adds Loss review only for an authorized reviewer', () => {
+    expect(sharedDashboardItems(false, false, true).map(i => i.href)).toEqual(['/dashboard/work-orders', '/dashboard/loss-review'])
+    expect(sharedDashboardItems(true, true, false).map(i => i.href)).not.toContain('/dashboard/loss-review')
+  })
 })

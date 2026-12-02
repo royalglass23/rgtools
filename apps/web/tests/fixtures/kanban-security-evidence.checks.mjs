@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluateReport, evaluateAudit, evaluateRunBinding } from './kanban-security-evidence.mjs'
+import './kanban-migration-contract.checks.mjs'
 function report() {
   return { config: { workers: 1, projects: [{ retries: 0 }] }, suites: [{ specs: Array.from({ length: 18 }, (_, index) => ({ title: `case ${index}`, file: 'fixture.spec', tests: [{ projectName: 'chromium', status: 'expected', results: [{ status: 'passed', retry: 0 }] }] })) }] }
 }

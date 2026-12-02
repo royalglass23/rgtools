@@ -8,6 +8,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { captureInputs, beginBuild, completeBuild, beginSecurityRun, completeSecurityRun } from './kanban-security-evidence.mjs'
+import { validateFixtureMigrations } from './kanban-migration-contract.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..')
 const web = path.join(root, 'apps/web'), evidence = path.join(root, 'tmp/rg408-production-e2e')
@@ -58,7 +59,7 @@ async function prepare() {
       CREATE TABLE rgtools_e2e.applied_migrations(tag text PRIMARY KEY);`)
   }
   const entries = JSON.parse(readFileSync(path.join(root, 'drizzle/migrations/meta/_journal.json'), 'utf8')).entries
-  if (entries.length !== 74 || entries.some((entry, index) => entry.idx !== index) || !entries.at(-1).tag.startsWith('0073_')) throw new Error('Requires production-main migrations 0 through 73 only')
+  validateFixtureMigrations(entries)
   const applied = new Set(query('SELECT tag FROM rgtools_e2e.applied_migrations;').split(/\r?\n/))
   for (const entry of entries) {
     if (!applied.has(entry.tag)) query(`${guard(config)}BEGIN;\n${readFileSync(path.join(root, 'drizzle/migrations', `${entry.tag}.sql`), 'utf8')}\nINSERT INTO rgtools_e2e.applied_migrations VALUES(${literal(entry.tag)});\nCOMMIT;`)
@@ -74,7 +75,7 @@ async function prepare() {
     INSERT INTO modules(slug,name,is_active) VALUES('quote-tracker','Fictional Quote Tracker',true) ON CONFLICT(slug) DO UPDATE SET is_active=true;
     INSERT INTO settings(key,value) VALUES('dashboard_tables','[]') ON CONFLICT(key) DO UPDATE SET value=excluded.value;
     COMMIT;`)
-  console.log('Prepared verified loopback fixture: 74 main migrations and fictional users.')
+  console.log('Prepared verified loopback fixture: 76 reviewed migrations and fictional users.')
   return config
 }
 function applicationEnvironment(config, cert) {

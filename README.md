@@ -30,9 +30,11 @@ eleven columns, search and independent pagination.
 
 | Area | What it does |
 | --- | --- |
+| **RGTools in ServiceM8** | One prepared add-on home for Work Orders and Loss Review. Linked ServiceM8 staff use Work Orders without another login; Loss Review stays restricted to Roxy/admin access. Reuses existing data and review history, with dashboard refresh/history/filter controls. Default-off; deployment, registration and genuine native-launch verification remain pending. [Guide](docs/how-to/ops-dashboard.md). |
 | **Dashboard** | Opens the main operations dashboard after sign-in. Its submenu groups Roxy Dashboard, Quote tracking and Work Orders. |
 | **Roxy Dashboard** | ServiceM8 Job Progress register, restricted to Admins and the configured Roxy user ID. Keeps job-edit periods, upcoming bookings and pagination; Diary-based activity and follow-up remain unverified. |
 | **Work Orders dashboard** | Displays complete snapshots published directly by Kanban bot, preserving the exact columns, search, independent pagination and material previews. Request update acknowledges webhook dispatch; new publications load automatically in visible tabs. Read-only publication history records actual row and field changes. Requires the [server-side publisher setup](docs/dev/kanban-published-output.md); installing code alone does not establish a live connection. See [dashboard guide](docs/how-to/work-order-dashboard.md). |
+| **Loss review** | Admin-only review of Kanban Board 6 publications using the Work Orders table style, separate evidence/suggestions/human decisions, and Confirm/Correct/Keep Unknown history. Source refresh preserves staff decisions and open drafts. [Review guide](docs/how-to/loss-review.md). Feed activation, shared migration/deployment and real-data publication remain held. No ServiceM8 writes or reminders. |
 | **Lead Intake** | Captures and scores enquiries, then synchronises eligible lead records with ServiceM8. |
 | **Leads** | Searches leads, shows tier and follow-up context, and links to ServiceM8 jobs. |
 | **Clients** | Maintains canonical RG Tools client records, linked context, and merge review. |

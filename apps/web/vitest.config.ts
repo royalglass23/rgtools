@@ -12,6 +12,7 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      { find: '@rgtools/db/schema-loss-review', replacement: path.resolve(__dirname, '../../packages/db/src/schema-loss-review.ts') },
       { find: '@rgtools/db/schema-leads', replacement: path.resolve(__dirname, '../../packages/db/src/schema-leads.ts') },
       { find: '@rgtools/db/schema-ps-generator', replacement: path.resolve(__dirname, '../../packages/db/src/schema-ps-generator.ts') },
       { find: '@rgtools/db/schema-quote-movement', replacement: path.resolve(__dirname, '../../packages/db/src/schema-quote-movement.ts') },

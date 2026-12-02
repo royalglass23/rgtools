@@ -2,10 +2,21 @@ import { describe, it, expect } from 'vitest'
 
 function matchesMiddleware(pathname: string): boolean {
   // Mirrors the Next.js matcher.
-  return !/^\/(login|knowledge-response(?:\/|$)|api\/auth|api\/lead-intake\/calculator-submit|api\/pricing|api\/servicem8\/attachment|api\/servicem8\/job|q\/|_next\/static|_next\/image|favicon\.ico)/.test(pathname)
+  return !/^\/(login|knowledge-response(?:\/|$)|api\/ops-dashboard\/(?:manifest|events|view|oauth\/callback)$|api\/auth|api\/lead-intake\/calculator-submit|api\/pricing|api\/servicem8\/attachment|api\/servicem8\/job|q\/|_next\/static|_next\/image|favicon-royalglass\.png$|favicon\.ico)/.test(pathname)
 }
 
 describe('middleware route matching', () => {
+  it('lets only the exact Ops Dashboard routes enforce their signed ServiceM8 access', () => {
+    for (const route of ['manifest', 'events', 'view', 'oauth/callback']) {
+      expect(matchesMiddleware(`/api/ops-dashboard/${route}`)).toBe(false)
+      expect(matchesMiddleware(`/api/ops-dashboard/${route}/private`)).toBe(true)
+    }
+    expect(matchesMiddleware('/api/ops-dashboard/admin')).toBe(true)
+    expect(matchesMiddleware('/api/ops-dashboard/oauth/start')).toBe(true)
+    expect(matchesMiddleware('/api/ops-dashboarding/events')).toBe(true)
+    expect(matchesMiddleware('/favicon-royalglass.png')).toBe(false)
+    expect(matchesMiddleware('/favicon-royalglass.png/private')).toBe(true)
+  })
   it('skips login page', () => {
     expect(matchesMiddleware('/login')).toBe(false)
   })

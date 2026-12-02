@@ -76,6 +76,7 @@ docs/dev/*
 !docs/dev/royal-glass-precision-ui.md
 !docs/dev/setup.md
 !docs/dev/architecture.md
+!docs/dev/loss-review.md
 CONTEXT.md
 workers/tracker/.dev.vars
 

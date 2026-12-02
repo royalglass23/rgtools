@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Prepare RG-413's RGTools ServiceM8 add-on using RG-412: mapped staff Work Orders access, administrator-only Loss Review on every read/save, current dashboard paging/history/refresh and review filters/context/draft protection. Preserve signed staff identity, existing data/schema and default-off activation. Repair PR190's isolated fixture migration pin to the reviewed 0074/0075 candidate while retaining fail-closed journal checks. Local candidate; no release or activation implied.
+
+- Prepare RG-412's ServiceM8 Ops Dashboard add-on: one home for Work Orders and Loss Review, signed staff launches, linked-admin access, shared native navigation and preview-bound human reviews using existing data/history. Include one-time vendor-only OAuth setup and isolated fictional verification. Default-off; no add-on registration, deployment, source activation, reminders or ServiceM8 business writes.
+
+- Add RG-411's authenticated Kanban Board 6 receiver, separate publication provenance and last-good storage, protected human decisions, source freshness and draft-safe version refresh. Add a code-only producer adapter and fictional owned-database/HTTP verification. Shared migration, deployment, installed producer wiring and real-data publication remain held.
+
+- Match Loss review to Kanban Board 6's ten source columns. Preserve saved value/date/effort/contact cells through explicit job mapping; retain separate source, suggested and confirmed reasons and keep human review in Review step. Existing imports remain usable, with unavailable metrics marked Not supplied. No live refresh or schema migration.
+
+- Add RG-410's admin-only Loss review queue and evidence detail using the Work Orders layout. Keep suggestions separate from saved staff decisions; require explicit Confirm, Correct or Keep Unknown and retain decision history with stale-save and retry protection. Add dedicated saved-snapshot/revision storage. Deployment, real-data import, reminders and ServiceM8 changes remain held.
+
 - Explain abbreviated materials on hover using the established product names while retaining their compact table labels. Support older unit-count lists, mark unspecified items clearly, and search the expanded names without altering billing descriptions or publication data.
 
 - Handle older Kanban job-level snapshots containing combined abbreviated material lists. Show each original abbreviation as its own preview control while retaining full billing descriptions and source publication identities unchanged.
