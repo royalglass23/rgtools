@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add read-only Quote Tracker to the ServiceM8 RGTools home using current Quotes permissions and existing overview/list/detail readers. Remove repeated RGTools labels from the embedded home and the per-job Review loss manifest action. Keep the main add-on, Loss Review navigation and all signed identity/session/role checks. Release and ServiceM8 registration update pending.
+
 - Accept ServiceM8's observed `application/x-www-form-urlencoded` callback label while verifying the original bounded compact JWT without form parsing. Preserve signature, account/staff, freshness, replay and role checks. Remove temporary native-request diagnostics; add real-verifier transport regression tests. Production OAuth is connected; native dashboard acceptance remains a separate gate.
 
 - Prepare RG-413's RGTools ServiceM8 add-on using RG-412: mapped staff Work Orders access, administrator-only Loss Review on every read/save, current dashboard paging/history/refresh and review filters/context/draft protection. Preserve signed staff identity, existing data/schema and default-off activation. Repair PR190's isolated fixture migration pin to the reviewed 0074/0075 candidate while retaining fail-closed journal checks. Local candidate; no release or activation implied.

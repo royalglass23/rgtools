@@ -1,14 +1,19 @@
 # RGTools ServiceM8 add-on
 
-RG-413 extends RG-412 with one **RGTools** menu containing **Work Orders** and **Loss Review**,
-plus a **Review loss** Job action opening the same review detail. This is a dedicated
+RG-413 extends RG-412 with one **RGTools** menu containing **Work Orders** and **Loss Review**.
+The next adapter release adds **Quote Tracker**, removes the per-job **Review loss**
+registration and the two repeated RGTools labels inside the home. ServiceM8 keeps its
+own title; dashboard pages retain their Home navigation. Old signed job callbacks retain
+their existing bounded admin checks for compatibility. This is a dedicated
 ServiceM8 presentation layer over existing RGTools data and domain services. It is a
 web-service-hosted add-on: the UI opens inside ServiceM8, while code and records stay
 in the existing RGTools backend. It does not embed the normal dashboard/login page.
 The existing Office Agent/Draft reply add-on is separate and unchanged.
 
 Production code, private add-on registration and vendor-only OAuth are connected.
-Genuine native dashboard acceptance is still a separate release gate. Configuration
+Native administrator launch, Work Orders search/paging/history, Loss Review filters
+and return navigation were verified on 3 December 2026 without a second sign-in.
+The Quote Tracker extension and registration removal need their own release acceptance. Configuration
 remains default-off in environments without explicit setup.
 Source imports and live Board 6 publication are separate; an available screen does
 not establish an active feed or a populated Loss Review queue.
@@ -50,15 +55,19 @@ and setup tokens use separate signing purposes. Sessions/previews travel in POST
 forms, never URL parameters or browser storage. The OAuth state is a separate,
 browser-bound setup token, not an operational dashboard session.
 
+Quote Tracker must pass the existing `userCanAccessSlug(actor.id, 'quote-tracker')`
+check before every quote read, including current module and role-menu availability.
+Its home visibility uses that same current access result. Mapping a ServiceM8 user or
+being an administrator alone does not replace the owning access rules.
+
 Keep the internal `ops-dashboard` paths, event names and `OPS_DASHBOARD_*` configuration
 stable; RGTools is the public name. Preserve the single-account restriction because
 existing records are not partitioned into a general multi-tenant model. Internal
 `users.id` remains the review/audit actor identity; no schema migration is added.
 
-The genuine ServiceM8 callback shape still needs native acceptance evidence. The current
-verifier requires bounded `iat`/`jti` claims and a strict auth shape beyond the fields
-shown in the platform's basic sample. Do not claim fictional signed tests prove that
-contract, or relax replay/freshness checks speculatively during activation.
+The genuine native administrator launch passed the current bounded `iat`/`jti`,
+strict auth shape and signature checks. This is not a native staff/Roxy session test.
+Do not relax replay/freshness checks during later activation or troubleshooting.
 
 ## Data and review boundaries
 
@@ -96,6 +105,12 @@ verification during separately authorised activation.
 Review saves change RGTools-owned decisions only. There is no ServiceM8 job/note/status
 write, message, reminder or queue/watermark operation. Existing staff values and all
 history remain in their current tables. No database schema migration was added.
+
+Quote Tracker reuses the existing overview, list and detail query owners and period,
+filter and pagination rules. Its native adapter only reads saved quotes and engagement;
+it does not create links, expire/delete quotes, edit tags/email gates, generate AI
+guidance, collect conversations or open customer tracking URLs. No new credentials,
+collector, schema or operational write is introduced.
 
 Extend `OPS_DASHBOARDS` and its bounded view/controller/rendering contracts for future
 dashboards. Keep one shared menu and native navigation; do not create another add-on

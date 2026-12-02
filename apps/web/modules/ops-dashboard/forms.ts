@@ -1,6 +1,8 @@
 import { EVIDENCE_BASES, OUTCOMES, UUID, validEvidenceDate, type DecisionAction, type EvidenceBasis, type LossOutcome } from '@/modules/loss-review/domain'
 import { OPS_REVIEW_OUTCOMES, OPS_REVIEW_STATES, type OpsLossNavigation, type OpsNavigation, type OpsSubmission } from './contracts'
 import { DASHBOARD_PAGE_SIZES } from '@/modules/kanban/work-orders'
+import { TRACKED_PERIODS } from '@/modules/quote-tracker/quote-period'
+import { parseQuoteListFilters } from '@/modules/quote-tracker/list-filters'
 
 const RETURN_FIELDS = ['returnQ', 'returnPage', 'returnPageSize', 'returnReviewState', 'returnOutcome']
 
@@ -73,6 +75,37 @@ export function parseOpsSubmission(form: FormData): OpsSubmission {
   }
   if (command === 'navigate') {
     const view = text('view', 20)
+    if (['quote-tracker', 'quote-list', 'quote-detail'].includes(view)) {
+      const overviewFields = ['trackedIn', 'attentionPage', 'attentionSize', 'activityPage', 'activitySize']
+      const listFields = ['q', 'page', 'pageSize', 'quoteStatus', 'quoteOutcome', 'linkStatus', 'activity', 'sort']
+      exact(['view', ...overviewFields, ...(view === 'quote-tracker' ? [] : listFields), ...(view === 'quote-detail' ? ['quoteId', 'quoteFrom'] : [])])
+      const navigation: OpsNavigation = { view: view as OpsNavigation['view'] }
+      if (fields.has('trackedIn')) {
+        const trackedIn = text('trackedIn', 8)
+        if (!TRACKED_PERIODS.includes(trackedIn as typeof TRACKED_PERIODS[number])) throw new Error('Unsupported quote period.')
+        navigation.trackedIn = trackedIn as typeof TRACKED_PERIODS[number]
+      }
+      for (const key of ['attentionPage', 'activityPage', 'page'] as const) if (fields.has(key)) navigation[key] = integer(key, 1, 10000)
+      for (const key of ['attentionSize', 'activitySize', 'pageSize'] as const) if (fields.has(key)) navigation[key] = pageSize(key)
+      if (fields.has('q')) navigation.q = text('q', 100, false)
+      const filterKeys = { quoteStatus: 'status', quoteOutcome: 'outcome', linkStatus: 'linkStatus', activity: 'activity', sort: 'sort' } as const
+      for (const key of Object.keys(filterKeys) as (keyof typeof filterKeys)[]) {
+        if (!fields.has(key)) continue
+        const value = text(key, 64)
+        const parsed = parseQuoteListFilters({ [filterKeys[key]]: value })
+        if (parsed[filterKeys[key]] !== value) throw new Error('Unsupported quote filter.')
+        navigation[key] = value
+      }
+      if (view === 'quote-detail') {
+        navigation.quoteId = uuid('quoteId')
+        if (fields.has('quoteFrom')) {
+          const from = text('quoteFrom', 20)
+          if (from !== 'quote-tracker' && from !== 'quote-list') throw new Error('Unsupported quote return view.')
+          navigation.quoteFrom = from
+        }
+      }
+      return { session, command: { kind: 'navigate', navigation } }
+    }
     if (!['home', 'work-orders', 'loss-review', 'loss-detail'].includes(view)) throw new Error('Unknown dashboard.')
     exact(view === 'home' ? ['view'] : view === 'loss-detail' ? ['view', 'jobUuid', ...RETURN_FIELDS]
       : ['view', 'q', 'page', 'pageSize', ...(view === 'work-orders' ? ['itemsPage', 'itemsPageSize', 'historyPage', 'publication', 'changePage'] : ['reviewState', 'outcome'])])

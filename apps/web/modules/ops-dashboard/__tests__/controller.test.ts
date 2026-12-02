@@ -20,6 +20,10 @@ const input: SaveDecisionInput = { jobUuid: row.jobUuid, expectedRevision: row.r
 function fixture(overrides: Partial<OpsDependencies> = {}) {
   const deps = {
     config: () => config, actor: vi.fn(async () => actor), consume: vi.fn(async () => true),
+    canTrackQuotes: vi.fn(async () => false),
+    quoteOverview: vi.fn().mockResolvedValue({ marker: 'fictional-overview' }),
+    quoteList: vi.fn().mockResolvedValue({ marker: 'fictional-list' }),
+    quoteDetail: vi.fn().mockResolvedValue({ marker: 'fictional-detail' }),
     verifyLaunch: vi.fn(() => ({ accountUuid, staffUuid: actor.staffUuid, replayId: actor.id, expiresAt: session.expiresAt })),
     issueSession: vi.fn(() => 'session-token'), verifySession: vi.fn(() => session),
     issuePreview: vi.fn(() => 'bound-preview'), verifyPreview: vi.fn(() => input),
@@ -35,6 +39,49 @@ function fixture(overrides: Partial<OpsDependencies> = {}) {
 }
 const launchRequest = (body = 'fictional-token') => new Request('https://www.rgtools.co.nz/api/ops-dashboard/events', { method: 'POST', headers: { 'Content-Type': 'application/jwt' }, body })
 const formRequest = (values: Record<string, string>) => new Request('https://www.rgtools.co.nz/api/ops-dashboard/view', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) })
+
+describe('current Quote Tracker access on native reads', () => {
+  it.each(['admin', 'staff'] as const)('denies every quote view for a currently denied %s before reading data', async role => {
+    const { deps, handlers } = fixture({ actor: async () => ({ ...actor, role }) })
+    for (const view of ['quote-tracker', 'quote-list', 'quote-detail']) {
+      const response = await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view, ...(view === 'quote-detail' ? { quoteId: actor.id } : {}) }))
+      expect(response.status).toBe(403)
+    }
+    expect(deps.quoteOverview).not.toHaveBeenCalled()
+    expect(deps.quoteList).not.toHaveBeenCalled()
+    expect(deps.quoteDetail).not.toHaveBeenCalled()
+  })
+  it.each(['admin', 'staff'] as const)('uses current module permission for %s and rechecks after revocation', async role => {
+    const canTrackQuotes = vi.fn().mockResolvedValue(true)
+    const { deps, handlers } = fixture({ actor: async () => ({ ...actor, role }), canTrackQuotes })
+    const home = await handlers.launch(launchRequest())
+    expect(home.status).toBe(200)
+    expect(deps.render).toHaveBeenLastCalledWith({ view: 'home' }, expect.objectContaining({ canTrackQuotes: true }))
+    for (const view of ['quote-tracker', 'quote-list', 'quote-detail']) {
+      const response = await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view, ...(view === 'quote-detail' ? { quoteId: actor.id } : {}) }))
+      expect(response.status).toBe(200)
+    }
+    expect(canTrackQuotes).toHaveBeenCalledWith(actor.id)
+    expect(deps.quoteOverview).toHaveBeenCalledOnce()
+    expect(deps.quoteList).toHaveBeenCalledOnce()
+    expect(deps.quoteDetail).toHaveBeenCalledExactlyOnceWith(actor.id)
+    canTrackQuotes.mockResolvedValue(false)
+    for (const view of ['quote-tracker', 'quote-list', 'quote-detail']) {
+      expect((await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view, ...(view === 'quote-detail' ? { quoteId: actor.id } : {}) }))).status).toBe(403)
+    }
+    expect(deps.quoteOverview).toHaveBeenCalledOnce()
+    expect(deps.quoteList).toHaveBeenCalledOnce()
+    expect(deps.quoteDetail).toHaveBeenCalledOnce()
+  })
+  it('retains hidden home destination and mapped actor binding when access changes', async () => {
+    const { deps, handlers } = fixture()
+    expect((await handlers.launch(launchRequest())).status).toBe(200)
+    expect(deps.render).toHaveBeenLastCalledWith({ view: 'home' }, expect.objectContaining({ canTrackQuotes: false }))
+    const changed = fixture({ actor: async () => ({ ...actor, id: row.jobUuid }), canTrackQuotes: async () => true })
+    expect((await changed.handlers.view(formRequest({ session: 'session-token', command: 'navigate', view: 'quote-tracker' }))).status).toBe(403)
+    expect(changed.deps.quoteOverview).not.toHaveBeenCalled()
+  })
+})
 
 function signedNativeEvent(patch: Record<string, unknown> = {}, secret = config.appSecret): string {
   const payload = { eventVersion: '1.0', eventName: 'ops_dashboard_menu', auth: { accountUUID: accountUuid, staffUUID: actor.staffUuid },

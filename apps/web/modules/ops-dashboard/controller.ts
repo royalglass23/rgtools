@@ -10,11 +10,22 @@ import { dispatchWorkOrdersRefresh } from '@/modules/kanban/bot-refresh-service'
 import { readBoard6PublicationVersion, readLatestBoard6PublicationMeta } from '@/modules/loss-review/kanban-store'
 import { readLossReviewCase, readLossReviewCases, saveLossReviewDecision } from '@/modules/loss-review/repository'
 import { LossReviewError, validateDecision, type SaveDecisionInput } from '@/modules/loss-review/domain'
+import { userCanAccessSlug } from '@/lib/access-db'
+import { getTrackedQuoteOverview } from '@/modules/quote-tracker/overview-queries'
+import { getQuoteDetail, listQuotes } from '@/modules/quote-tracker/queries'
+import { parseOverviewPaging } from '@/modules/quote-tracker/overview'
+import { parseTrackedIn } from '@/modules/quote-tracker/quote-period'
+import { parseQuoteListFilters } from '@/modules/quote-tracker/list-filters'
+import { quoteSearchParams } from './quote-navigation'
 
 const MAX_FORM_BYTES = 2 * 1024 * 1024
 const defaults = {
   config: getOpsConfig,
   actor: resolveOpsActor,
+  canTrackQuotes: (userId: string) => userCanAccessSlug(userId, 'quote-tracker'),
+  quoteOverview: getTrackedQuoteOverview,
+  quoteList: listQuotes,
+  quoteDetail: getQuoteDetail,
   consume: consumeOpsLaunch,
   verifyLaunch: verifyOpsLaunch,
   issueSession: issueOpsSession,
@@ -79,16 +90,27 @@ function htmlResponse(html: string, origin: string, scriptNonce: string, status 
 /** ServiceM8 presentation adapter; all operational sources and review transactions retain their owners. */
 export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
   const deps = { ...defaults, ...overrides }
-  function requireView(actor: OpsActor, view: OpsNavigation['view']) {
+  function requireView(actor: OpsActor, view: OpsNavigation['view'], canTrackQuotes: boolean) {
     if (!['admin', 'staff'].includes(actor.role) || (view === 'loss-review' || view === 'loss-detail') && actor.role !== 'admin') throw new AccessError()
+    if (['quote-tracker', 'quote-list', 'quote-detail'].includes(view) && !canTrackQuotes) throw new AccessError()
   }
-  function renderContext(session: string, actor: OpsActor, origin: string, expiresAt: number, launchNavigation?: OpsNavigation): OpsRenderContext {
+  function renderContext(session: string, actor: OpsActor, origin: string, expiresAt: number, canTrackQuotes: boolean, launchNavigation?: OpsNavigation): OpsRenderContext {
     return { session, actionUrl: `${origin}/api/ops-dashboard/view`, reviewerName: actor.name,
-      canReviewLosses: actor.role === 'admin', scriptNonce: randomBytes(24).toString('base64url'), sessionExpiresAt: expiresAt,
+      canReviewLosses: actor.role === 'admin', canTrackQuotes, scriptNonce: randomBytes(24).toString('base64url'), sessionExpiresAt: expiresAt,
       ...(launchNavigation ? { launchNavigation } : {}) }
   }
   async function navigationScreen(navigation: OpsNavigation): Promise<OpsScreen> {
     if (navigation.view === 'home') return { view: 'home' }
+    if (navigation.view === 'quote-tracker') {
+      const params = quoteSearchParams(navigation)
+      return { view: 'quote-tracker', overview: await deps.quoteOverview(parseOverviewPaging(params), parseTrackedIn(params.trackedIn)), navigation }
+    }
+    if (navigation.view === 'quote-list') return { view: 'quote-list', result: await deps.quoteList(parseQuoteListFilters(quoteSearchParams(navigation))), navigation }
+    if (navigation.view === 'quote-detail') {
+      const detail = navigation.quoteId ? await deps.quoteDetail(navigation.quoteId) : null
+      return detail ? { view: 'quote-detail', detail, navigation }
+        : { view: 'error', title: 'Quote unavailable', message: 'No tracked quote exists for this identity.' }
+    }
     if (navigation.view === 'work-orders') {
       const [latest, history, selected] = await Promise.all([
         deps.latestWorkOrders(), deps.history(navigation.historyPage ?? 1), navigation.publication ? deps.changes(navigation.publication) : null,
@@ -115,10 +137,11 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         const actor = await deps.actor(launch.staffUuid)
         if (!actor) throw new AccessError()
         const navigation: OpsNavigation = launch.jobUuid ? { view: 'loss-detail', jobUuid: launch.jobUuid } : { view: 'home' }
-        requireView(actor, navigation.view)
+        const canTrackQuotes = await deps.canTrackQuotes(actor.id)
+        requireView(actor, navigation.view, canTrackQuotes)
         if (!await deps.consume(launch.replayId, actor)) return errorResponse(409, 'Open RGTools again from ServiceM8. This launch was already used.')
         const session = deps.issueSession({ accountUuid: launch.accountUuid, staffUuid: launch.staffUuid, userId: actor.id }, config, deps.now())
-        const context = renderContext(session, actor, config.baseUrl, Math.floor(deps.now().getTime() / 1000) + 600, navigation)
+        const context = renderContext(session, actor, config.baseUrl, Math.floor(deps.now().getTime() / 1000) + 600, canTrackQuotes, navigation)
         const screen = await navigationScreen(navigation)
         return Response.json({ eventResponse: deps.render(screen, context) }, { headers })
       } catch (error) {
@@ -144,8 +167,9 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         const command = submission.command
         const view = command.kind === 'navigate' ? command.navigation.view : command.kind === 'version' ? command.view
           : command.kind === 'refresh-work-orders' ? 'work-orders' : 'loss-detail'
-        requireView(actor, view)
-        context = renderContext(submission.session, actor, config.baseUrl, session.expiresAt)
+        const canTrackQuotes = await deps.canTrackQuotes(actor.id)
+        requireView(actor, view, canTrackQuotes)
+        context = renderContext(submission.session, actor, config.baseUrl, session.expiresAt, canTrackQuotes)
         if (command.kind === 'version') return Response.json({ version: await (command.view === 'work-orders' ? deps.workOrdersVersion() : deps.lossVersion()) }, { headers })
         if (command.kind === 'refresh-work-orders') return Response.json(await deps.refresh(), { headers })
         if (command.kind === 'navigate') return htmlResponse(deps.render(await navigationScreen(command.navigation), context), config.baseUrl, context.scriptNonce)

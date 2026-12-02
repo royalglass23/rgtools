@@ -13,7 +13,7 @@ export function GET() {
     return Response.json({
       $schema: 'https://api.servicem8.com/api_1.0/addonsdk/manifest-schema/v1.json',
       name: 'RGTools', version: '0.1.0', oauth: { scope: 'vendor' },
-      actions: [{ name: 'Review loss', type: 'online', entity: 'job', iconURL, event: 'ops_loss_review', location: 'modal' }],
+      actions: [],
       menuItems: [{ name: 'RGTools', type: 'addon', iconURL, event: 'ops_dashboard_menu' }],
     }, { headers })
   } catch {

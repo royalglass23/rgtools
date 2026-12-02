@@ -8,7 +8,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
-import { users } from '@rgtools/db/schema'
+import { modules, quotes, settings, users } from '@rgtools/db/schema'
+import { DEFAULT_MENU_AVAILABILITY, MENU_AVAILABILITY_SETTING_KEY } from '@/lib/menu-availability'
 import { board6Fixture } from '@/modules/kanban/__tests__/board6-fixture'
 import { publicationFixture } from '@/modules/kanban/__tests__/publication-fixture'
 import { readLossReviewCase } from '@/modules/loss-review/repository'
@@ -25,6 +26,7 @@ async function main() {
   const sentinel = process.env.RG410_TEST_DATABASE_SENTINEL, publishSecret = process.env.KANBAN_PUBLISH_SECRET
   if (!sentinel || !/^[a-f0-9]{64}$/.test(sentinel) || !publishSecret) throw new Error('Fixture identity missing')
   const adminId = randomUUID(), staffId = randomUUID(), linkedStaff = randomUUID(), restrictedStaff = randomUUID(), accountUuid = randomUUID()
+  const quoteId = randomUUID()
   const appSecret = randomBytes(32).toString('hex'), marker = randomUUID().slice(0, 8)
   await db.transaction(async tx => {
     const proof = await tx.execute(sql`SELECT current_database() AS database, current_user AS role, host(inet_server_addr()) AS host, inet_server_port() AS port, sentinel FROM rgtools_e2e.database_sentinel WHERE id=1`)
@@ -34,13 +36,18 @@ async function main() {
       { id: adminId, username: `ops-fictional-admin-${marker}`, passwordHash: 'not-a-login-password', role: 'admin', servicem8StaffUuid: linkedStaff },
       { id: staffId, username: `ops-fictional-staff-${marker}`, passwordHash: 'not-a-login-password', role: 'staff', servicem8StaffUuid: restrictedStaff },
     ])
+    await tx.insert(modules).values({ name: 'Fictional Quote Tracker', slug: 'quote-tracker', isActive: true, adminOnly: false })
+      .onConflictDoUpdate({ target: modules.slug, set: { isActive: true, adminOnly: false } })
+    await tx.insert(settings).values({ key: MENU_AVAILABILITY_SETTING_KEY, value: JSON.stringify(DEFAULT_MENU_AVAILABILITY) })
+      .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(DEFAULT_MENU_AVAILABILITY) } })
+    await tx.insert(quotes).values({ id: quoteId, servicem8Uuid: randomUUID(), clientName: `Fictional Quote ${marker}`, quoteValue: '2500.00', workOrderId: `QUOTE-${marker}`, statusTag: 'hot', createdAt: new Date(Date.now() - 4 * 86400000), expiresAt: new Date(Date.now() + 7 * 86400000), jobAddress: 'Example Road' })
   })
   const packet = { ...board6Fixture(), publicationId: randomUUID(), sourceAsOf: new Date(Date.now() - 3000).toISOString(), generatedAt: new Date(Date.now() - 2000).toISOString() }
   const jobUuid = randomUUID(), number = `OPS-FICTIONAL-${marker}`
   packet.cases[0].jobUuid = jobUuid; packet.cases[0].jobNumber = number; packet.cases[0].board6[0] = number
   const workOrders = { ...publicationFixture(), publicationId: randomUUID(), sourceAsOf: packet.sourceAsOf, generatedAt: packet.generatedAt }
-  workOrders.tables.jobs = Array.from({ length: 6 }, (_, index) => ({ id: `fictional-work-${index}`, cells: [...workOrders.tables.jobs[0].cells] }))
-  workOrders.tables.products = Array.from({ length: 6 }, (_, index) => ({ id: `fictional-product-${index}`, cells: [...workOrders.tables.products[0].cells] }))
+  workOrders.tables.jobs = Array.from({ length: 6 }, (_, index) => ({ id: `fictional-work-${marker}-${index}`, cells: [...workOrders.tables.jobs[0].cells] }))
+  workOrders.tables.products = Array.from({ length: 6 }, (_, index) => ({ id: `fictional-product-${marker}-${index}`, cells: [...workOrders.tables.products[0].cells] }))
   for (let index = 1; index < 6; index++) {
     workOrders.tables.jobs[index].cells[0] = `HTTP-FICTIONAL-${index}`
     workOrders.tables.products[index].cells[0] = `HTTP-FICTIONAL-${index}\nFictional Customer\nExample Road`
@@ -83,13 +90,13 @@ async function main() {
     }
     const manifest = await request('/api/ops-dashboard/manifest'); assert.equal(manifest.status, 200)
     const declared = await manifest.json() as { name: string; menuItems: unknown[]; actions: unknown[] }
-    assert.equal(declared.name, 'RGTools'); assert.equal(declared.menuItems.length, 1); assert.equal(declared.actions.length, 1)
+    assert.equal(declared.name, 'RGTools'); assert.equal(declared.menuItems.length, 1); assert.equal(declared.actions.length, 0)
     assert.equal((await request('/favicon-royalglass.png')).status, 200)
     assert.equal((await publish(workOrders)).status, 200); assert.equal((await publish(packet)).status, 200)
     assert.equal((await launch('invalid.signature.token')).status, 403)
     const staffOpened = await launch(token(restrictedStaff)); assert.equal(staffOpened.status, 200)
     const staffHome = (await staffOpened.json() as { eventResponse: string }).eventResponse
-    assert.deepEqual([...document(staffHome).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders'])
+    assert.deepEqual([...document(staffHome).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders', 'Quote Tracker'])
     const staffSession = findForm(staffHome, targetView('work-orders')).get('session')!
     const staffCommand = (values: Record<string, string>) => view(new URLSearchParams({ session: staffSession, ...values }))
     assert.equal((await staffCommand({ command: 'navigate', view: 'work-orders' })).status, 200)
@@ -104,8 +111,9 @@ async function main() {
     const signed = token(), opened = await launch(signed); assert.equal(opened.status, 200)
     assert.equal((await launch(signed)).status, 409)
     const home = (await opened.json() as { eventResponse: string }).eventResponse
-    assert.equal(document(home).querySelector('h1')?.textContent, 'RGTools')
-    assert.deepEqual([...document(home).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders', 'Loss Review'])
+    assert.equal(document(home).querySelector('h1'), null)
+    assert.equal(document(home).querySelector('header'), null)
+    assert.deepEqual([...document(home).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders', 'Loss Review', 'Quote Tracker'])
     const mixedMenu = await launch(token(linkedStaff, randomUUID(), 0, 'OpS_DaShBoArD_MeNu'))
     assert.equal(mixedMenu.status, 200)
     const mixedJob = await launch(token(linkedStaff, randomUUID(), 0, 'OpS_LoSs_ReViEw', jobUuid))
@@ -116,6 +124,34 @@ async function main() {
     assert.equal(document(workHtml).querySelectorAll('table[aria-label="Every work order"] tbody tr').length, 5)
     const adminSession = findForm(home, targetView('work-orders')).get('session')!
     const command = (values: Record<string, string>) => view(new URLSearchParams({ session: adminSession, ...values }))
+    const quoteOverview = await command({ command: 'navigate', view: 'quote-tracker', trackedIn: '14' })
+    assert.equal(quoteOverview.status, 200)
+    const quoteOverviewHtml = await quoteOverview.text()
+    assert.equal(document(quoteOverviewHtml).querySelector('h1')?.textContent, 'Quote Tracker')
+    assert.match(quoteOverviewHtml, /Total value/)
+    const quoteListRequest = findForm(quoteOverviewHtml, targetView('quote-list'))
+    assert.equal(quoteListRequest.get('trackedIn'), '14')
+    const quoteList = await view(quoteListRequest); assert.equal(quoteList.status, 200)
+    const quoteDetailRequest = findForm(await quoteList.text(), form => form.querySelector(`input[name=quoteId][value="${quoteId}"]`) !== null)
+    const quoteDetail = await view(quoteDetailRequest); assert.equal(quoteDetail.status, 200)
+    const quoteDetailHtml = await quoteDetail.text()
+    assert.match(quoteDetailHtml, new RegExp(`Fictional Quote ${marker}`))
+    assert.equal(document(quoteDetailHtml).querySelector('a[href*="/q/"]'), null)
+    assert.equal((await view(findForm(quoteDetailHtml, targetView('quote-list')))).status, 200)
+    assert.equal((await staffCommand({ command: 'navigate', view: 'quote-tracker' })).status, 200)
+    await db.update(modules).set({ isActive: false }).where(eq(modules.slug, 'quote-tracker'))
+    for (const nativeCommand of [command, staffCommand]) {
+      for (const quoteView of ['quote-tracker', 'quote-list', 'quote-detail']) assert.equal((await nativeCommand({ command: 'navigate', view: quoteView, ...(quoteView === 'quote-detail' ? { quoteId } : {}) })).status, 403)
+    }
+    const hiddenQuotes = await command({ command: 'navigate', view: 'home' })
+    assert.doesNotMatch(await hiddenQuotes.text(), /input[^>]*name="view"[^>]*value="quote-tracker"/)
+    await db.update(modules).set({ isActive: true }).where(eq(modules.slug, 'quote-tracker'))
+    const staffQuotesDisabled = structuredClone(DEFAULT_MENU_AVAILABILITY)
+    staffQuotesDisabled.staff['quote-tracker'] = false
+    await db.update(settings).set({ value: JSON.stringify(staffQuotesDisabled) }).where(eq(settings.key, MENU_AVAILABILITY_SETTING_KEY))
+    assert.equal((await staffCommand({ command: 'navigate', view: 'quote-tracker' })).status, 403)
+    assert.equal((await command({ command: 'navigate', view: 'quote-tracker' })).status, 200)
+    await db.update(settings).set({ value: JSON.stringify(DEFAULT_MENU_AVAILABILITY) }).where(eq(settings.key, MENU_AVAILABILITY_SETTING_KEY))
     const workVersion = await command({ command: 'version', view: 'work-orders' })
     assert.equal(workVersion.status, 200); assert.equal((await workVersion.json()).version, workOrders.publicationId)
     const refresh = await command({ command: 'refresh-work-orders' })
@@ -178,13 +214,14 @@ async function main() {
     assert.equal((await view(save)).status, 403)
     await db.update(users).set({ servicem8StaffUuid: null }).where(eq(users.id, staffId))
     assert.equal((await staffCommand({ command: 'navigate', view: 'work-orders' })).status, 403)
-    const result = { fictional: true, browserUsed: false, serviceM8Requests: 0, oneAddonTwoDashboards: true, verifiedStaffLaunch: true,
+    const result = { fictional: true, browserUsed: false, serviceM8Requests: 0, oneAddonThreeDashboards: true, verifiedStaffLaunch: true,
+      readOnlyQuoteOverviewListDetail: true, currentQuoteModuleAndRoleMenuRevocation: true, redundantHomeLabelsRemoved: true, jobReviewShortcutRemoved: true,
       roleAndReplayDenied: true, exactWorkOrdersAndBoard6Cells: true, previewBeforeSave: true, humanDecisionSavedOnce: true,
       updatedSourcePreservedDecision: true, noCredentialsLoginRequiredForEmbeddedStaff: true, mixedCaseMenuAndJobEvents: true,
       staffWorkOrdersAndLossIsolation: true, independentPageSizes: true, publicationHistory: true, acceptedVersionChecks: true,
       unconfiguredRefreshMadeNoExternalRequest: true, mappingRevocation: true, lossListContextRetained: true }
     writeFileSync(path.join(evidence, 'http-acceptance.json'), JSON.stringify(result, null, 2))
-    console.log('RG413 HTTP acceptance PASS: RGTools signed staff launch -> permitted dashboards -> exact tables/history/filters -> preview/Confirm -> idempotent save; changed source retains decision, demotion retains Work Orders and denies losses, mapping revocation denies access.')
+    console.log('RG414 HTTP acceptance PASS: RGTools signed staff launch -> three permitted dashboards; read-only Quote Tracker overview/list/detail and current module/role-menu revocation; existing exact tables/history/filters, preview/Confirm/idempotent save and source/role/mapping protections retained.')
   } finally {
     if (app.exitCode === null) { app.kill(); await new Promise(resolve => app.once('exit', resolve)) }
     closeSync(log)

@@ -4,13 +4,18 @@ After activation, open **ServiceM8 → Add-ons → RGTools**. The shared home li
 
 - **Work Orders** — current Kanban work orders and installation-readiness tables.
 - **Loss Review** — source evidence, suggestions and human-reviewed loss reasons.
+- **Quote Tracker** — tracked quote metrics, engagement, filtered lists and quote details.
 
-Production deployment and OAuth connection are in place; native dashboard acceptance
-is still in progress. Existing linked staff and
+Production deployment, OAuth and native Work Orders/Loss Review navigation are verified.
+Quote Tracker and the simplified home are prepared for the next release. Existing linked staff and
 administrators can use Work Orders. Loss Review initially requires administrator
 access, including Roxy's authorised user. Your ServiceM8 user identifies you automatically;
 there is no second RGTools staff sign-in. An administrator must link your existing user
 before first access; the add-on does not create users or grant access automatically.
+
+Quote Tracker follows your existing RGTools Quotes permissions. It is read-only inside
+ServiceM8: use its period, search, filters and page controls to inspect quotes and
+engagement. Creating or changing tracked links stays in the existing RGTools website.
 
 Choose a dashboard, search and use its page controls. **Home — RGTools** returns
 to your permitted dashboard list.
@@ -34,9 +39,9 @@ or **Keep Unknown**, then preview before **Save decision**. Edits and previews d
 save automatically. Existing decisions remain in history. A changed source or competing
 review can reject a stale save while retaining the draft for comparison.
 
-The ServiceM8 Job action **Review loss** opens that job's saved review directly.
-A job without a saved review shows that it is unavailable; opening the action does
-not import the job or infer a loss reason. When the ten-minute session expires, the
+Open Loss Review through **Add-ons → RGTools**; the next registration update removes
+the duplicate **Review loss** shortcut from individual job menus.
+When the ten-minute session expires, the
 current draft stays on screen and saving is disabled. Keep that page open to copy any
 unsaved text, then reopen RGTools from ServiceM8 and compare the current case before
 entering the review again. Drafts are not automatically saved or stored in the browser.
