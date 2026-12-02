@@ -29,6 +29,11 @@ If acceptance is uncertain, check the bot before requesting again. While the pag
 visible, it checks for a newer accepted publication about every 30 seconds. Opening,
 reloading or checking a publication does not start a bot run.
 
+The RG-415 presentation candidate restores material descriptions on hover, keyboard
+focus or tap. Loss Review keeps publication metadata in a source-details disclosure;
+Quote Tracker uses compact metrics, progress and attention rows. These changes are
+pending release and native visual acceptance.
+
 Loss Review includes review-state/outcome filters and keeps your search, page and
 filters when returning from a review. Updated source data does not replace an open
 draft or preview; a notice lets you know newer data is available.

@@ -25,6 +25,48 @@ describe('RGTools embedded client behaviour', () => {
   })
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+  it('opens exact material descriptions on hover, focus and tap outside the scrolling table', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<div class="table-scroll"><button type="button" data-preview-trigger aria-controls="material" aria-expanded="false">Shwr</button><div id="material" data-preview-panel role="dialog" tabindex="-1" hidden><p>Exact source description</p><button data-preview-close>Close</button></div></div>')
+    window.eval(OPS_CLIENT_SCRIPT)
+    const trigger = document.querySelector<HTMLButtonElement>('[data-preview-trigger]')!
+    const panel = document.getElementById('material')!
+    expect(panel.parentElement).toBe(document.body)
+    trigger.dispatchEvent(new Event('pointerenter'))
+    expect(panel.hidden).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    trigger.dispatchEvent(new Event('pointerleave'))
+    await vi.advanceTimersByTimeAsync(201)
+    expect(panel.hidden).toBe(true)
+    trigger.focus()
+    expect(panel.hidden).toBe(false)
+    trigger.click()
+    expect(document.activeElement).toBe(panel)
+    panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(panel.hidden).toBe(true)
+    expect(document.activeElement).toBe(trigger)
+    trigger.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    expect(panel.hidden).toBe(false)
+    window.dispatchEvent(new Event('resize'))
+    expect(panel.hidden).toBe(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('removes preview window listeners and timers when signed navigation replaces the body', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<button type="button" data-preview-trigger aria-controls="material">Shwr</button><div id="material" data-preview-panel hidden>Exact source</div><form action="http://localhost:3000/api/ops-dashboard/view" data-test-nav><button>Next</button></form>')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    window.eval(OPS_CLIENT_SCRIPT)
+    document.querySelector('[data-preview-trigger]')!.dispatchEvent(new Event('pointerenter'))
+    document.querySelector('[data-preview-trigger]')!.dispatchEvent(new Event('pointerleave'))
+    fetchMock.mockResolvedValueOnce({ status: 200, ok: true, headers: new Headers({ 'content-type': 'text/html' }), text: async () => `<body data-ops-view="home" data-session-expires-at="${Math.floor(Date.now() / 1000) + 600}"><h1>Replaced</h1></body>` })
+    document.querySelector('[data-test-nav]')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+    await settle()
+    expect(document.getElementById('material')).toBeNull()
+    expect(remove.mock.calls.some(([name]) => name === 'scroll')).toBe(true)
+    expect(remove.mock.calls.some(([name]) => name === 'resize')).toBe(true)
+    await vi.advanceTimersByTimeAsync(201)
+    expect(document.querySelector('h1')?.textContent).toBe('Replaced')
+  })
+
   it('checks stored publication by body-only session POST and reloads only on a changed version', async () => {
     window.eval(OPS_CLIENT_SCRIPT)
     await vi.advanceTimersByTimeAsync(30000)

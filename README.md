@@ -48,6 +48,10 @@ Paginated lists use the same count, centered Previous/Page/Next controls, and Pa
 
 Track Quotes opens directly to its management table with Search first; summary cards remain on the Quotes overview.
 
+RG-415 prepares the same compact visual hierarchy for the ServiceM8 dashboards,
+including aligned Loss Review source cells and accessible material previews.
+The presentation candidate is awaiting native visual acceptance and release.
+
 Quote Tracker scores, status filters and overview counts use current engagement without requiring
 a detail-page visit. Its pages refresh every 30 seconds while visible and on tab return, pausing
 during form edits. Manual status overrides remain authoritative.

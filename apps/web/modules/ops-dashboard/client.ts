@@ -9,10 +9,12 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
   let submitting = false;
   let disposed = false;
   let interval;
+  let cleanupPreviews = () => {};
   function announce(message) { if (status) status.textContent = message; }
   function expire() {
     if (disposed) return;
     expired = true;
+    cleanupPreviews();
     announce('Your access session expired. Your draft stays on this page. Copy any unsaved text, then reopen RGTools from ServiceM8 before continuing.');
     document.querySelectorAll('button').forEach(button => { button.disabled = true; });
   }
@@ -20,6 +22,72 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
   const expiryTimer = setTimeout(expire, Math.min(expiresAt - Date.now(), 2147483647));
   const bootstrap = document.querySelector('[data-ops-bootstrap]');
   if (bootstrap && new URL(bootstrap.action).origin !== location.origin) { bootstrap.submit(); return; }
+  function setupPreviews() {
+    let active = null, closeTimer, skipFocus = false;
+    const remove = [];
+    const listen = (target, name, handler, options) => {
+      target.addEventListener(name, handler, options);
+      remove.push(() => target.removeEventListener(name, handler, options));
+    };
+    function cancelClose() { clearTimeout(closeTimer); }
+    function close() {
+      cancelClose();
+      if (!active) return;
+      const { trigger, panel } = active;
+      active = null;
+      panel.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      if (panel.contains(document.activeElement)) { skipFocus = true; trigger.focus(); }
+    }
+    function scheduleClose() {
+      cancelClose();
+      closeTimer = setTimeout(() => {
+        if (active && document.activeElement !== active.trigger && !active.panel.contains(document.activeElement)) close();
+      }, 200);
+    }
+    body.querySelectorAll('[data-preview-trigger]').forEach(trigger => {
+      const panel = document.getElementById(trigger.getAttribute('aria-controls'));
+      if (!panel) return;
+      body.appendChild(panel);
+      function open(focusPanel = false) {
+        if (expired || disposed) return;
+        if (active?.trigger !== trigger) close();
+        cancelClose();
+        active = { trigger, panel };
+        panel.hidden = false;
+        trigger.setAttribute('aria-expanded', 'true');
+        const target = trigger.getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+        const left = Math.max(12, Math.min(target.left, window.innerWidth - bounds.width - 12));
+        const below = target.bottom + 8;
+        const top = below + bounds.height <= window.innerHeight - 12 ? below : Math.max(12, target.top - bounds.height - 8);
+        panel.style.left = left + 'px'; panel.style.top = top + 'px';
+        if (focusPanel) panel.focus();
+      }
+      listen(trigger, 'pointerenter', event => { if (event.pointerType !== 'touch') open(); });
+      listen(trigger, 'pointerleave', scheduleClose);
+      listen(trigger, 'focus', () => { if (skipFocus) skipFocus = false; else open(); });
+      listen(trigger, 'click', event => open(event.detail === 0));
+      listen(panel, 'pointerenter', cancelClose);
+      listen(panel, 'pointerleave', scheduleClose);
+      const closeButton = panel.querySelector('[data-preview-close]');
+      if (closeButton) listen(closeButton, 'click', close);
+    });
+    function outside(event) {
+      if (active && event.target instanceof Node && !active.trigger.contains(event.target) && !active.panel.contains(event.target)) close();
+    }
+    listen(document, 'pointerdown', outside);
+    listen(document, 'focusin', outside);
+    listen(document, 'keydown', event => { if (active && event.key === 'Escape') { event.preventDefault(); close(); } });
+    listen(window, 'scroll', event => { if (active && (!(event.target instanceof Node) || !active.panel.contains(event.target))) close(); }, true);
+    listen(window, 'resize', close);
+    body.querySelectorAll('.engagement-details').forEach(details => {
+      let hovered = false;
+      listen(details, 'pointerenter', event => { if (event.pointerType !== 'touch') { hovered = !details.open; details.open = true; } });
+      listen(details, 'pointerleave', () => { if (hovered && !details.contains(document.activeElement)) details.open = false; hovered = false; });
+    });
+    return () => { close(); remove.forEach(dispose => dispose()); };
+  }
+  cleanupPreviews = setupPreviews();
   async function request(form) {
     const target = new URL(form.action);
     if (target.origin !== location.origin || target.pathname !== '/api/ops-dashboard/view' || target.search || target.hash) throw new Error('Unapproved dashboard endpoint');
@@ -51,6 +119,7 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
       clearTimeout(expiryTimer);
       clearInterval(interval);
       document.removeEventListener('visibilitychange', check);
+      cleanupPreviews();
       disposed = true;
       document.title = page.title;
       body.replaceWith(document.importNode(page.body, true));
