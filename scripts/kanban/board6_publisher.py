@@ -255,6 +255,7 @@ def main(argv=None):
     send = commands.add_parser('send', help='Explicitly approved delivery of an immutable saved envelope')
     send.add_argument('--envelope', required=True); send.add_argument('--url', required=True)
     send.add_argument('--publish', action='store_true', required=True)
+    send.add_argument('--staff-report', help='Apply saved RGTools staff decisions and write a separate Board 6 report')
     args = parser.parse_args(argv)
     if args.command == 'build':
         value = build_publication(_read_json(args.board), _read_json(args.review), board_date=args.board_date,
@@ -267,6 +268,14 @@ def main(argv=None):
         print(json.dumps({'publicationId': value['publicationId'], 'caseCount': len(value['cases']),
                           'board6Count': sum(case['board6'] is not None for case in value['cases']),
                           'published': False}))
+    elif args.staff_report:
+        from board6_staff_review import publish_reviewed_board
+
+        print(json.dumps(publish_reviewed_board(_read_json(args.envelope), out=args.staff_report,
+                         source_path=args.envelope, url=args.url,
+                         read_secret=os.environ.get('KANBAN_LOSS_REVIEW_READ_SECRET'),
+                         publish_secret=os.environ.get('KANBAN_PUBLISH_SECRET'),
+                         bypass_secret=os.environ.get('RGTOOLS_VERCEL_BYPASS_SECRET'))))
     else:
         print(json.dumps(publish_envelope(_read_json(args.envelope), url=args.url,
                                           secret=os.environ.get('KANBAN_PUBLISH_SECRET'),

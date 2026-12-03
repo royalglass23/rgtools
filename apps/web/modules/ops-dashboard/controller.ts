@@ -4,7 +4,7 @@ import { OpsAuthError, issueOpsPreview, issueOpsSession, verifyOpsLaunch, verify
 import { consumeOpsLaunch, resolveOpsActor, type OpsActor } from './store'
 import { parseOpsSubmission } from './forms'
 import { renderOpsScreen } from './html'
-import type { OpsLossNavigation, OpsNavigation, OpsRenderContext, OpsScreen } from './contracts'
+import type { OpsLossDetail, OpsLossNavigation, OpsNavigation, OpsRenderContext, OpsScreen } from './contracts'
 import { readLatestPublication, readPublicationChanges, readPublicationHistory, readPublicationVersion } from '@/modules/kanban/publication-store'
 import { dispatchWorkOrdersRefresh } from '@/modules/kanban/bot-refresh-service'
 import { readBoard6PublicationVersion, readLatestBoard6PublicationMeta } from '@/modules/loss-review/kanban-store'
@@ -99,6 +99,15 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
       canReviewLosses: actor.role === 'admin', canTrackQuotes, scriptNonce: randomBytes(24).toString('base64url'), sessionExpiresAt: expiresAt,
       ...(launchNavigation ? { launchNavigation } : {}) }
   }
+  async function lossQueue(navigation: OpsNavigation, editor?: OpsLossDetail): Promise<OpsScreen> {
+    const [cases, source] = await Promise.all([deps.losses(), deps.latestLosses()])
+    return { view: 'loss-review', cases, source, navigation, publicationVersion: source?.publicationId ?? null, editor }
+  }
+  async function reviewScreen(detail: OpsLossDetail): Promise<OpsScreen> {
+    if (!detail.returnTo?.inline) return detail
+    const { q, page, pageSize, reviewState, outcome } = detail.returnTo
+    return lossQueue({ view: 'loss-review', q, page, pageSize, reviewState, outcome }, detail)
+  }
   async function navigationScreen(navigation: OpsNavigation): Promise<OpsScreen> {
     if (navigation.view === 'home') return { view: 'home' }
     if (navigation.view === 'quote-tracker') {
@@ -117,12 +126,9 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
       ])
       return { view: 'work-orders', latest, navigation, history, selected, publicationVersion: latest?.publication.publicationId ?? null }
     }
-    if (navigation.view === 'loss-review') {
-      const [cases, source] = await Promise.all([deps.losses(), deps.latestLosses()])
-      return { view: 'loss-review', cases, source, navigation, publicationVersion: source?.publicationId ?? null }
-    }
+    if (navigation.view === 'loss-review') return lossQueue(navigation)
     const row = navigation.jobUuid ? await deps.loss(navigation.jobUuid) : null
-    return row ? { view: 'loss-detail', row, returnTo: navigation.returnTo, publicationVersion: await deps.lossVersion() }
+    return row ? reviewScreen({ view: 'loss-detail', row, returnTo: navigation.returnTo, publicationVersion: await deps.lossVersion() })
       : { view: 'error', title: 'Review unavailable', message: 'No saved loss review exists for this job.' }
   }
   return {
@@ -183,19 +189,19 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         if (command.kind === 'preview') {
           const result = validateDecision(input, row, actor, deps.now())
           const token = deps.issuePreview(input, session, config, deps.now())
-          return htmlResponse(deps.render({ view: 'loss-detail', row, returnTo, publicationVersion, preview: { input, ...result, token } }, context), config.baseUrl, context.scriptNonce)
+          return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row, returnTo, publicationVersion, preview: { input, ...result, token } }), context), config.baseUrl, context.scriptNonce)
         }
         // The domain transaction rechecks revision/snapshot and immutable request identity.
         await deps.save(input, { id: actor.id, name: actor.name })
         const updated = await deps.loss(input.jobUuid)
         if (!updated) throw new Error('Saved review readback unavailable')
-        return htmlResponse(deps.render({ view: 'loss-detail', row: updated, returnTo, publicationVersion, notice: 'Decision saved.' }, context), config.baseUrl, context.scriptNonce)
+        return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row: updated, returnTo, publicationVersion, notice: 'Decision saved.' }), context), config.baseUrl, context.scriptNonce)
       } catch (error) {
         if (error instanceof RequestError) return errorResponse(400, error.message)
         if (!context || error instanceof AccessError || error instanceof OpsAuthError) return errorResponse(403, 'Open RGTools again from your authorised ServiceM8 login.')
         if (input && error instanceof LossReviewError) {
           const row = await deps.loss(input.jobUuid).catch(() => null)
-          if (row) return htmlResponse(deps.render({ view: 'loss-detail', row, returnTo, publicationVersion: await deps.lossVersion().catch(() => null), draft: input, error: error.message }, context), config.baseUrl, context.scriptNonce, error.code === 'conflict' ? 409 : 400)
+          if (row) return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row, returnTo, publicationVersion: await deps.lossVersion().catch(() => null), draft: input, error: error.message }), context), config.baseUrl, context.scriptNonce, error.code === 'conflict' ? 409 : 400)
         }
         return htmlResponse(deps.render({ view: 'error', title: 'Dashboard unavailable', message: 'The request could not complete. Reopen RGTools before trying again.' }, context), config.baseUrl, context.scriptNonce, 503)
       }

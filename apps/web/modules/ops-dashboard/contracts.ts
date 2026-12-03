@@ -44,6 +44,7 @@ export interface OpsNavigation {
 }
 export interface OpsLossNavigation {
   view: 'loss-review'
+  inline?: true
   q?: string
   page?: number
   pageSize?: number
@@ -75,8 +76,12 @@ export type OpsScreen =
   | { view: 'quote-detail'; detail: NonNullable<Awaited<ReturnType<typeof getQuoteDetail>>>; navigation: OpsNavigation }
   | { view: 'work-orders'; latest: StoredPublication | null; navigation: OpsNavigation;
       publicationVersion?: string | null; history?: { events: PublicationSummary[]; hasNext: boolean }; selected?: PublicationEvent | null }
-  | { view: 'loss-review'; cases: LossReviewCase[]; source: Board6PublicationMeta | null; navigation: OpsNavigation; publicationVersion?: string | null }
-  | { view: 'loss-detail'; row: LossReviewCase; draft?: SaveDecisionInput; error?: string; notice?: string;
-      returnTo?: OpsLossNavigation; publicationVersion?: string | null;
-      preview?: { input: SaveDecisionInput; values: LossReviewValues; reviewState: string; token: string } }
+  | { view: 'loss-review'; cases: LossReviewCase[]; source: Board6PublicationMeta | null; navigation: OpsNavigation; publicationVersion?: string | null; editor?: OpsLossDetail }
+  | OpsLossDetail
   | { view: 'error'; title: string; message: string }
+
+export interface OpsLossDetail {
+      view: 'loss-detail'; row: LossReviewCase; draft?: SaveDecisionInput; error?: string; notice?: string;
+      returnTo?: OpsLossNavigation; publicationVersion?: string | null;
+      preview?: { input: SaveDecisionInput; values: LossReviewValues; reviewState: string; token: string }
+}

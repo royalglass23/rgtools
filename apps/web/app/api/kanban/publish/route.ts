@@ -9,7 +9,7 @@ export const maxDuration = 30
 const response = (status: number, value: unknown) => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 export async function POST(request: Request) {
   const secret = process.env.KANBAN_PUBLISH_SECRET
-  if (!secret || secret.length < 32 || secret === process.env.KANBAN_BOT_WEBHOOK_SECRET) return response(503, { error: 'Kanban publishing is not configured.' })
+  if (!secret || secret.length < 32 || secret === process.env.KANBAN_BOT_WEBHOOK_SECRET || secret === process.env.KANBAN_LOSS_REVIEW_READ_SECRET) return response(503, { error: 'Kanban publishing is not configured.' })
   const authorization = request.headers.get('authorization') ?? ''
   const expected = Buffer.from(`Bearer ${secret}`), supplied = Buffer.from(authorization.slice(0, 4096))
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return response(401, { error: 'Unauthorized publisher.' })

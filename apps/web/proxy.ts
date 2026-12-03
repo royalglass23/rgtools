@@ -2,7 +2,7 @@ import { auth } from '@/lib/auth'
 import { NextResponse } from 'next/server'
 
 export const proxy = auth((req) => {
-  if (req.nextUrl.pathname === '/api/kanban/publish') return NextResponse.next()
+  if (['/api/kanban/publish', '/api/kanban/loss-review-decisions'].includes(req.nextUrl.pathname)) return NextResponse.next()
   if (['/api/ops-dashboard/manifest', '/api/ops-dashboard/events', '/api/ops-dashboard/view', '/api/ops-dashboard/oauth/callback', '/favicon-royalglass.png'].includes(req.nextUrl.pathname)) return NextResponse.next()
   if (
     req.nextUrl.pathname === '/api/lead-intake/calculator-submit' ||
