@@ -133,20 +133,25 @@ export function parseOpsSubmission(form: FormData): OpsSubmission {
   }
   if (command !== 'preview') throw new Error('Unknown form command.')
   exact(['jobUuid', 'expectedRevision', 'expectedSnapshotId', 'requestId', 'action', 'outcome', 'clientReason', 'internalReason', 'explanation', 'evidenceBasis', 'sourceAndDate', 'nextCheck', 'decisionExplanation', 'acknowledgedEvidence', 'evidenceId', ...RETURN_FIELDS])
-  const action = text('action', 16), outcome = text('outcome', 32), evidenceBasis = text('evidenceBasis', 32)
+  const action = text('action', 16), outcome = text('outcome', 32)
+  const evidenceBasis = action === 'correct' && !fields.has('evidenceBasis') ? 'Unknown' : text('evidenceBasis', 32)
   if (!['confirm', 'correct', 'keep_unknown'].includes(action) || !OUTCOMES.includes(outcome as LossOutcome) || !EVIDENCE_BASES.includes(evidenceBasis as EvidenceBasis)) throw new Error('Invalid human review selection.')
   const nextCheck = text('nextCheck', 10, false)
   if (nextCheck && !validEvidenceDate(nextCheck)) throw new Error('Invalid next-check date.')
-  const explanation = text('decisionExplanation', 8000, false), acknowledged = text('acknowledgedEvidence', 2, false)
+  const shortExplanation = text('explanation', 8000, false)
+  const explanation = action === 'correct' && !fields.has('decisionExplanation') ? shortExplanation : text('decisionExplanation', 8000, false)
+  const acknowledged = text('acknowledgedEvidence', 2, false)
   if (acknowledged && acknowledged !== 'on') throw new Error('Invalid evidence acknowledgement.')
   const evidenceIds = fields.get('evidenceId') ?? []
   if (new Set(evidenceIds).size !== evidenceIds.length || evidenceIds.some(value => !value.trim() || value.length > 128 || /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value))) throw new Error('Invalid evidence selection.')
-  const shortExplanation = text('explanation', 8000, false)
+  const clientReason = action === 'correct' && !fields.has('clientReason') && outcome !== 'Lost'
+    ? outcome === 'RG declined / no quote' ? 'Not applicable' : 'Unknown'
+    : text('clientReason', 8000, false)
   const returnTo = returnNavigation()
   return { session, ...(returnTo ? { returnTo } : {}), command: { kind: 'preview', input: {
     jobUuid: uuid('jobUuid'), expectedRevision: integer('expectedRevision', 0, Number.MAX_SAFE_INTEGER), expectedSnapshotId: uuid('expectedSnapshotId'), requestId: uuid('requestId'),
     action: action as DecisionAction, evidenceIds, explanation, acknowledgedEvidence: acknowledged === 'on',
-    values: { outcome: outcome as LossOutcome, clientReason: text('clientReason', 8000, false), internalReason: text('internalReason', 8000, false),
+    values: { outcome: outcome as LossOutcome, clientReason, internalReason: text('internalReason', 8000, false),
       explanation: action === 'keep_unknown' ? explanation : shortExplanation, evidenceBasis: evidenceBasis as EvidenceBasis,
       sourceAndDate: text('sourceAndDate', 8000, false), reviewerAndDate: '', nextCheck: nextCheck || null },
   } } }

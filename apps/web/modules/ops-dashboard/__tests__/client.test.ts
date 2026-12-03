@@ -25,6 +25,35 @@ describe('RGTools embedded client behaviour', () => {
   })
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+  it('shows only the fields for the selected correction outcome and preserves drafts when switching', () => {
+    document.body.insertAdjacentHTML('beforeend', `<form data-correction-form>
+      <select name="outcome"><option>Unknown</option><option>Lost</option><option>On hold</option><option>RG declined / no quote</option></select>
+      <textarea name="explanation">My review note</textarea><input name="nextCheck" type="date">
+      <fieldset data-review-outcomes="Lost"><input name="clientReason" value="Price / budget"></fieldset>
+      <fieldset data-review-outcomes="RG declined / no quote"><input name="internalReason" value="Outside scope"></fieldset>
+      <fieldset data-review-outcomes="Lost|On hold|RG declined / no quote"><input name="evidenceBasis" value="Client-confirmed"></fieldset>
+    </form>`)
+    window.eval(OPS_CLIENT_SCRIPT)
+    const form = document.querySelector<HTMLFormElement>('[data-correction-form]')!
+    const outcome = form.elements.namedItem('outcome') as HTMLSelectElement
+    const next = form.elements.namedItem('nextCheck') as HTMLInputElement
+    expect([...form.querySelectorAll('fieldset')].every(fieldset => fieldset.hidden && fieldset.disabled)).toBe(true)
+    expect(new FormData(form).has('evidenceBasis')).toBe(false)
+    const choose = (value: string) => { outcome.value = value; outcome.dispatchEvent(new Event('change')) }
+    choose('Lost')
+    expect(new FormData(form).get('clientReason')).toBe('Price / budget')
+    expect(new FormData(form).has('internalReason')).toBe(false)
+    choose('On hold')
+    expect(next.required).toBe(true)
+    expect(new FormData(form).has('clientReason')).toBe(false)
+    choose('RG declined / no quote')
+    expect(next.required).toBe(false)
+    expect(new FormData(form).get('internalReason')).toBe('Outside scope')
+    choose('Lost')
+    expect(new FormData(form).get('clientReason')).toBe('Price / budget')
+    expect(new FormData(form).get('explanation')).toBe('My review note')
+  })
+
   it('opens exact material descriptions on hover, focus and tap outside the scrolling table', async () => {
     document.body.insertAdjacentHTML('beforeend', '<div class="table-scroll"><button type="button" data-preview-trigger aria-controls="material" aria-expanded="false">Shwr</button><div id="material" data-preview-panel role="dialog" tabindex="-1" hidden><p>Exact source description</p><button data-preview-close>Close</button></div></div>')
     window.eval(OPS_CLIENT_SCRIPT)

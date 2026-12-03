@@ -53,6 +53,16 @@ describe('Ops Dashboard native POST contract', () => {
       explanation: 'No source body was supplied.', values: { reviewerAndDate: '', nextCheck: null, explanation: 'No source body was supplied.' },
     } })
   })
+  it('accepts a single correction note when outcome-specific controls are omitted', () => {
+    const base = { ...previewFields(), action: 'correct', clientReason: undefined, evidenceBasis: undefined,
+      decisionExplanation: undefined, explanation: 'The reason could not be verified.' }
+    expect(parseOpsSubmission(form(base)).command).toMatchObject({ kind: 'preview', input: {
+      explanation: base.explanation,
+      values: { clientReason: 'Unknown', evidenceBasis: 'Unknown', explanation: base.explanation },
+    } })
+    expect(parseOpsSubmission(form({ ...base, outcome: 'RG declined / no quote', evidenceBasis: 'Internal decision' })).command)
+      .toMatchObject({ input: { values: { clientReason: 'Not applicable', evidenceBasis: 'Internal decision' } } })
+  })
   it.each([
     { command: 'delete' }, { view: 'admin' }, { page: '0' }, { page: '1.5' }, { page: '1e2' },
     { pageSize: '5' }, { jobUuid: 'not-a-uuid' }, { unexpected: 'field' }, { session: '' }, { session: 'x'.repeat(4097) },
