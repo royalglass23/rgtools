@@ -23,6 +23,21 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
   const bootstrap = document.querySelector('[data-ops-bootstrap]');
   if (bootstrap && new URL(bootstrap.action).origin !== location.origin) { bootstrap.submit(); return; }
   document.querySelector('[data-inline-loss-editor]')?.focus();
+  document.querySelectorAll('[data-correction-form]').forEach(form => {
+    const outcome = form.elements.namedItem('outcome');
+    const nextCheck = form.elements.namedItem('nextCheck');
+    const groups = form.querySelectorAll('[data-review-outcomes]');
+    function updateFields() {
+      groups.forEach(group => {
+        const relevant = group.dataset.reviewOutcomes.split('|').includes(outcome.value);
+        group.hidden = !relevant;
+        group.disabled = !relevant;
+      });
+      nextCheck.required = ['No response', 'On hold'].includes(outcome.value);
+    }
+    outcome.addEventListener('change', updateFields);
+    updateFields();
+  });
   function setupPreviews() {
     let active = null, closeTimer, skipFocus = false;
     const remove = [];

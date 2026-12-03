@@ -59,6 +59,18 @@ body[data-ops-view] [data-ops-status]:not(:empty){padding:12px;background:var(--
 body[data-ops-view] .review-form{max-width:780px}
 body[data-ops-view] .review-form label{max-width:650px}
 body[data-ops-view] .review-form input:not([type=checkbox]):not([type=hidden]),body[data-ops-view] .review-form select{width:100%}
+body[data-ops-view] .loss-review-trigger{margin-top:8px;background:var(--accent-soft);border-color:var(--accent);font-weight:600}
+body[data-ops-view] .review-action>summary{display:inline-flex;align-items:center;gap:10px;font-weight:600;list-style:none}
+body[data-ops-view] .review-action>summary::-webkit-details-marker{display:none}
+body[data-ops-view] .review-action>summary::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin-bottom:4px}
+body[data-ops-view] .review-action[open]>summary::after{transform:rotate(225deg);margin:4px 0 0}
+body[data-ops-view] .review-form [data-review-outcomes][hidden]{display:none}
+body[data-ops-view] .review-form [data-review-outcomes]{border:0;border-top:1px solid var(--border);padding:0 0 4px;margin:12px 0}
+body[data-ops-view] .review-form textarea{min-height:72px}
+body[data-ops-view] .review-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+body[data-ops-view] .review-footer form{margin:0}
+body[data-ops-view] .review-unavailable button{margin-right:8px}
+body[data-ops-view] .review-context{border-top:1px solid var(--border);padding-top:8px}
 body[data-ops-view] .material-trigger{display:block;color:var(--accent);text-decoration:underline;text-decoration-style:dotted;text-underline-offset:4px;padding:6px 0;min-height:40px;border:0;background:transparent;text-align:left}
 body[data-ops-view] .material-trigger:hover,body[data-ops-view] .material-trigger:focus,body[data-ops-view] .material-trigger:active{background:transparent}
 body[data-ops-view] .ops-preview{position:fixed;z-index:1000;width:min(32rem,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:16px;background:var(--surface);border:1px solid var(--strong-border);border-radius:3px;box-shadow:0 6px 24px #102b3a26}

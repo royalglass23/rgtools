@@ -167,7 +167,11 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
   it('roundtrips correction and Keep Unknown native forms as preview commands', () => {
     const document = documentFor(renderOpsScreen({ view: 'loss-detail', row: reviewFixture() }, context))
     const correction = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=action]')?.getAttribute('value') === 'correct')!
-    expect(nativeSubmission(correction as HTMLFormElement).command).toMatchObject({ kind: 'preview', input: { action: 'correct', values: { clientReason: 'Price / budget', reviewerAndDate: '' } } })
+    expect(correction.closest('details')?.querySelector('summary.btn-primary')?.textContent).toBe('Correct decision')
+    expect(correction.querySelector('button[type=submit]')?.textContent).toBe('Preview decision')
+    expect(correction.querySelectorAll('textarea')).toHaveLength(1)
+    correction.querySelector<HTMLTextAreaElement>('textarea[name=explanation]')!.value = 'Client confirmed the budget issue.'
+    expect(nativeSubmission(correction as HTMLFormElement).command).toMatchObject({ kind: 'preview', input: { action: 'correct', explanation: 'Client confirmed the budget issue.', values: { clientReason: 'Price / budget', explanation: 'Client confirmed the budget issue.', reviewerAndDate: '' } } })
     const unknown = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=action]')?.getAttribute('value') === 'keep_unknown')!
     unknown.querySelector<HTMLTextAreaElement>('textarea[name=decisionExplanation]')!.value = 'Evidence is unavailable.'
     expect(nativeSubmission(unknown as HTMLFormElement).command).toMatchObject({ kind: 'preview', input: { action: 'keep_unknown', values: { explanation: 'Evidence is unavailable.' } } })
