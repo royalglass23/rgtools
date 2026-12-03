@@ -147,11 +147,12 @@ function reviewForm(row: LossReviewCase, draft: SaveDecisionInput, context: OpsR
   const { action, values } = draft
   const base = ['jobUuid', 'expectedRevision', 'expectedSnapshotId', 'requestId', 'action'].map(key => hidden(key, draft[key as keyof SaveDecisionInput])).join('')
   const editable = action === 'correct'
+  const fixedValues = action === 'confirm' ? valuesTable(values) : values.outcome !== 'Unknown' ? `<p>Outcome stays ${escape(values.outcome)}.</p>` : ''
   const fields = editable ? select('outcome', 'Outcome', OUTCOMES, values.outcome)
     + reviewGroup(['Lost'], 'Why the client declined', select('clientReason', 'Loss reason', [...CATEGORIES, 'Unknown'], values.clientReason))
     + reviewGroup(['RG declined / no quote'], 'Why we declined', `<label>Internal reason<input name="internalReason" maxlength="8000" value="${escape(values.internalReason)}"></label>`)
     + `<label>Review note<textarea name="explanation" rows="3" maxlength="8000" required>${escape(values.explanation)}</textarea></label>`
-    : ['outcome', 'clientReason', 'internalReason', 'evidenceBasis', 'explanation', 'sourceAndDate'].map(key => hidden(key, values[key as keyof LossReviewValues])).join('') + valuesTable(values)
+    : ['outcome', 'clientReason', 'internalReason', 'evidenceBasis', 'explanation', 'sourceAndDate'].map(key => hidden(key, values[key as keyof LossReviewValues])).join('') + fixedValues
   const dateRequired = ['No response', 'On hold'].includes(values.outcome)
   const nextCheck = editable || dateRequired ? `<label>Next check (review date only)<input type="date" name="nextCheck" value="${escape(values.nextCheck ?? '')}"${dateRequired ? ' required' : ''}></label>` : hidden('nextCheck', values.nextCheck ?? '')
   const options = row.evidence.map(source => `<label class="check"><input type="checkbox" name="evidenceId" value="${escape(source.sourceId)}"${draft.evidenceIds.includes(source.sourceId) ? ' checked' : ''}>${escape(source.sourceId)} · ${escape(source.evidenceDate ?? 'Date unavailable')}</label>`).join('')
