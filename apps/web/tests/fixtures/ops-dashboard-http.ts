@@ -1,6 +1,7 @@
 // Real loopback HTTP and owned PostgreSQL only; no browser or ServiceM8 requests.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -20,6 +21,29 @@ const base = 'http://127.0.0.1:3060', publicOrigin = 'https://rgtools-git-dev-ro
 const expectedUrl = 'postgresql://rg410@127.0.0.1:55450/rg410_loss_review?sslmode=disable'
 const { JSDOM } = createRequire(import.meta.url)('jsdom')
 const document = (html: string): Document => new JSDOM(html).window.document
+const exec = promisify(execFile)
+const pythonBoard = `
+import json, os, sys, tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+from board6_staff_review import publish_reviewed_board
+class OwnedLoopback:
+    def open(self, request, timeout):
+        return urlopen(Request('http://127.0.0.1:3060' + urlsplit(request.full_url).path,
+                               data=request.data, headers=dict(request.header_items())), timeout=timeout)
+with tempfile.TemporaryDirectory() as work:
+    report = Path(work) / 'reviewed.json'
+    report.write_text('{"lastGood":true}', encoding='utf-8')
+    try:
+        receipt = publish_reviewed_board(json.loads(sys.argv[1]), out=report, source_path=Path(work) / 'source.json',
+                        url='https://www.rgtools.co.nz/api/kanban/publish', opener=OwnedLoopback(),
+                        read_secret=os.environ['KANBAN_LOSS_REVIEW_READ_SECRET'], publish_secret=os.environ['KANBAN_PUBLISH_SECRET'])
+    except ValueError as error:
+        print(json.dumps({'error': str(error), 'report': json.loads(report.read_text(encoding='utf-8'))}))
+    else:
+        print(json.dumps({'receipt': receipt, 'report': json.loads(report.read_text(encoding='utf-8'))}))
+`
 
 async function main() {
   if (process.env.DATABASE_URL !== expectedUrl || process.env.RG410_TEST_DATABASE_URL !== expectedUrl) throw new Error('Exact owned fixture required')
@@ -27,7 +51,7 @@ async function main() {
   if (!sentinel || !/^[a-f0-9]{64}$/.test(sentinel) || !publishSecret) throw new Error('Fixture identity missing')
   const adminId = randomUUID(), staffId = randomUUID(), linkedStaff = randomUUID(), restrictedStaff = randomUUID(), accountUuid = randomUUID()
   const quoteId = randomUUID()
-  const appSecret = randomBytes(32).toString('hex'), marker = randomUUID().slice(0, 8)
+  const appSecret = randomBytes(32).toString('hex'), readSecret = randomBytes(32).toString('hex'), marker = randomUUID().slice(0, 8)
   await db.transaction(async tx => {
     const proof = await tx.execute(sql`SELECT current_database() AS database, current_user AS role, host(inet_server_addr()) AS host, inet_server_port() AS port, sentinel FROM rgtools_e2e.database_sentinel WHERE id=1`)
     const row = proof.rows[0]
@@ -56,7 +80,7 @@ async function main() {
   const log = openSync(path.join(evidence, 'http-app.log'), 'w')
   const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3060'], {
     cwd: web, windowsHide: true, stdio: ['ignore', log, log],
-    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin, OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '' },
+    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin, OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '', KANBAN_LOSS_REVIEW_READ_SECRET: readSecret },
   })
   const request = (route: string, options: RequestInit = {}) => fetch(base + route, { ...options, redirect: 'manual' })
   function token(staff = linkedStaff, jti = randomUUID(), age = 0, eventName = 'ops_dashboard_menu', job?: string) {
@@ -66,6 +90,9 @@ async function main() {
   }
   const launch = (jwt = token()) => request('/api/ops-dashboard/events', { method: 'POST', headers: { 'Content-Type': 'application/jwt' }, body: jwt })
   const publish = (value: unknown) => request('/api/kanban/publish', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publishSecret}` }, body: JSON.stringify(value) })
+  const kanbanBuild = async (envelope: typeof packet, credential = readSecret) => JSON.parse((await exec('python', ['-c', pythonBoard, JSON.stringify(envelope)], {
+    cwd: path.join(root, 'scripts/kanban'), env: { ...process.env, KANBAN_LOSS_REVIEW_READ_SECRET: credential }, timeout: 20000,
+  })).stdout)
   function findForm(html: string, selector: (form: HTMLFormElement) => boolean) {
     const form = [...document(html).forms].find(selector)
     assert.ok(form, 'Expected native form')
@@ -176,38 +203,80 @@ async function main() {
     assert.equal(detailRequest.get('jobUuid'), jobUuid)
     const detail = await view(detailRequest); assert.equal(detail.status, 200)
     const detailHtml = await detail.text()
-    const returnToList = findForm(detailHtml, targetView('loss-review'))
+    const closeEditor = (form: HTMLFormElement) => targetView('loss-review')(form) && form.closest('[data-inline-loss-editor]') !== null
+    const returnToList = findForm(detailHtml, closeEditor)
     assert.equal(returnToList.get('q'), number)
     assert.equal(returnToList.get('reviewState'), 'Needs review'); assert.equal(returnToList.get('outcome'), 'Unknown')
     const returnedList = await view(returnToList); assert.equal(returnedList.status, 200)
-    assert.equal(document(await returnedList.text()).querySelector<HTMLInputElement>('input[name=q]')?.value, number)
-    const exact = document(detailHtml).querySelector('table[aria-label="Original Board 6 source row"] tbody tr')
-    assert.deepEqual([...exact!.querySelectorAll('td')].map(cell => cell.textContent), packet.cases[0].board6)
-    const confirm = findForm(detailHtml, form => form.querySelector('input[name=action][value=confirm]') !== null)
+    const returned = document(await returnedList.text())
+    assert.equal(returned.querySelector<HTMLInputElement>('input[name=q]')?.value, number)
+    assert.equal(returned.querySelector('[data-inline-loss-editor]'), null)
+    const inline = document(detailHtml).querySelector('table[aria-label="Board 6 loss review queue"] [data-inline-loss-editor]')
+    assert.ok(inline)
+    const exact = document(detailHtml).querySelector('table[aria-label="Board 6 loss review queue"] tbody tr')
+    assert.deepEqual([...exact!.querySelectorAll('td > .source-text')].map(cell => cell.textContent), packet.cases[0].board6)
+    const wrongCredential = await request('/api/kanban/loss-review-decisions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publishSecret}` }, body: JSON.stringify({ schemaVersion: 1, jobUuids: [jobUuid] }) })
+    assert.equal(wrongCredential.status, 401)
+    assert.equal((await kanbanBuild(packet)).report.rows[0].staffDecision, null)
+    const confirm = findForm(detailHtml, form => form.querySelector('input[name=action][value=correct]') !== null)
+    confirm.set('outcome', 'Lost'); confirm.set('clientReason', 'Price / budget'); confirm.set('internalReason', '')
+    confirm.set('explanation', 'Customer chose the cheaper quote.'); confirm.set('sourceAndDate', 'Fictional client note, 30 November')
+    confirm.set('evidenceBasis', 'Client-confirmed'); confirm.set('nextCheck', '2026-12-15')
     confirm.set('evidenceId', 'fictional-feed-note'); confirm.set('acknowledgedEvidence', 'on')
     const staffPreview = new URLSearchParams(confirm); staffPreview.set('session', staffSession)
     assert.equal((await view(staffPreview)).status, 403)
     const preview = await view(confirm); assert.equal(preview.status, 200)
     assert.equal((await readLossReviewCase(jobUuid))?.decision, null)
-    const save = findForm(await preview.text(), form => form.querySelector('input[name=command][value=save]') !== null)
+    const previewHtml = await preview.text()
+    const cancel = findForm(previewHtml, form => closeEditor(form) && !!form.textContent?.includes('Cancel preview'))
+    assert.equal(document(await (await view(cancel)).text()).querySelector('[data-inline-loss-editor]'), null)
+    assert.equal((await readLossReviewCase(jobUuid))?.decision, null)
+    const save = findForm(previewHtml, form => form.querySelector('input[name=command][value=save]') !== null)
     assert.ok(save.has('previewToken')); assert.equal(save.has('clientReason'), false)
     assert.equal(save.get('returnQ'), number); assert.equal(save.get('returnReviewState'), 'Needs review')
     const staffSave = new URLSearchParams(save); staffSave.set('session', staffSession)
     assert.equal((await view(staffSave)).status, 403)
-    const saved = await view(save); assert.equal(saved.status, 200); assert.match(await saved.text(), /Decision saved/)
+    const saved = await view(save); assert.equal(saved.status, 200)
+    const savedHtml = await saved.text()
+    assert.match(document(savedHtml).querySelector('[data-inline-loss-editor]')!.textContent!, /Decision saved/)
     const retried = await view(save); assert.equal(retried.status, 200)
     const reviewed = await readLossReviewCase(jobUuid)
     assert.equal(reviewed?.history.length, 1); assert.equal(reviewed.decision?.actorId, adminId)
     const originalDecision = JSON.stringify(reviewed.decision)
     const newer = structuredClone(packet); newer.publicationId = randomUUID()
     newer.sourceAsOf = new Date(Date.now() + 100).toISOString(); newer.generatedAt = new Date(Date.now() + 200).toISOString()
-    newer.cases[0].board6[3] = '$5,000'; newer.cases[0].evidence[0].text = 'We selected another supplier.'
-    assert.equal((await publish(newer)).status, 200)
+    newer.cases[0].board6[3] = '$5,000'
+    const { report: nextReport, receipt } = await kanbanBuild(newer)
+    assert.equal(receipt.publicationId, newer.publicationId)
+    assert.deepEqual(nextReport.applied, [{ jobUuid, revision: 1 }])
+    assert.equal(nextReport.rows[0].cells[8], 'Staff review: Lost · Price / budget')
+    assert.equal(nextReport.rows[0].cells[9], 'Staff next check: 2026-12-15')
+    assert.equal(newer.cases[0].board6[8], 'Recorded note — authority unverified')
     const refreshed = await readLossReviewCase(jobUuid)
     assert.equal(JSON.stringify(refreshed?.decision), originalDecision); assert.equal(refreshed?.history.length, 1)
-    assert.equal(refreshed?.board6?.cells[3], '$5,000'); assert.equal(refreshed?.needsRereview, true)
+    assert.equal(refreshed?.board6?.cells[3], '$5,000'); assert.equal(refreshed?.needsRereview, false)
+    const stale = new URLSearchParams(confirm)
+    stale.set('explanation', 'Retain this unsaved text.')
+    const staleResponse = await view(stale)
+    assert.equal(staleResponse.status, 409)
+    assert.equal(document(await staleResponse.text()).querySelector<HTMLTextAreaElement>('[data-inline-loss-editor] textarea[name=explanation]')?.value, 'Retain this unsaved text.')
+    const changed = structuredClone(newer); changed.publicationId = randomUUID()
+    changed.sourceAsOf = new Date(Date.parse(newer.sourceAsOf) + 1).toISOString()
+    changed.generatedAt = new Date(Date.parse(newer.generatedAt) + 1).toISOString()
+    changed.cases[0].evidence[0].text = 'We selected another supplier.'
+    const { report: rereviewReport } = await kanbanBuild(changed)
+    assert.deepEqual(rereviewReport.applied, [])
+    assert.match(rereviewReport.rows[0].cells[8], /Staff review needs re-review \(revision 1\)/)
+    assert.equal(rereviewReport.rows[0].staffDecision.clientReason, 'Price / budget')
+    assert.equal(JSON.stringify((await readLossReviewCase(jobUuid))?.decision), originalDecision)
+    assert.equal((await readLossReviewCase(jobUuid))?.needsRereview, true)
+    assert.equal((await kanbanBuild(changed)).receipt.duplicate, true)
+    assert.equal((await publish({ ...newer, publicationId: randomUUID() })).status, 409)
+    const deniedBuild = await kanbanBuild(changed, randomBytes(32).toString('hex'))
+    assert.match(deniedBuild.error, /Last reviewed report retained/)
+    assert.deepEqual(deniedBuild.report, { lastGood: true })
     const lossVersion = await command({ command: 'version', view: 'loss-review' })
-    assert.equal(lossVersion.status, 200); assert.equal((await lossVersion.json()).version, newer.publicationId)
+    assert.equal(lossVersion.status, 200); assert.equal((await lossVersion.json()).version, changed.publicationId)
     await db.update(users).set({ role: 'staff' }).where(eq(users.id, adminId))
     assert.equal((await view(findForm(home, targetView('work-orders')))).status, 200)
     assert.equal((await view(findForm(home, targetView('loss-review')))).status, 403)
@@ -217,7 +286,8 @@ async function main() {
     const result = { fictional: true, browserUsed: false, serviceM8Requests: 0, oneAddonThreeDashboards: true, verifiedStaffLaunch: true,
       readOnlyQuoteOverviewListDetail: true, currentQuoteModuleAndRoleMenuRevocation: true, redundantHomeLabelsRemoved: true, jobReviewShortcutRemoved: true,
       roleAndReplayDenied: true, exactWorkOrdersAndBoard6Cells: true, previewBeforeSave: true, humanDecisionSavedOnce: true,
-      updatedSourcePreservedDecision: true, noCredentialsLoginRequiredForEmbeddedStaff: true, mixedCaseMenuAndJobEvents: true,
+      updatedSourcePreservedDecision: true, inlineDecisionSaved: true, nextKanbanBuildAppliedExactRevision: true,
+      nextPublicationPreservedDecisionAndFlaggedReReview: true, noCredentialsLoginRequiredForEmbeddedStaff: true, mixedCaseMenuAndJobEvents: true,
       staffWorkOrdersAndLossIsolation: true, independentPageSizes: true, publicationHistory: true, acceptedVersionChecks: true,
       unconfiguredRefreshMadeNoExternalRequest: true, mappingRevocation: true, lossListContextRetained: true }
     writeFileSync(path.join(evidence, 'http-acceptance.json'), JSON.stringify(result, null, 2))

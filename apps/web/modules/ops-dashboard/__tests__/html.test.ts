@@ -24,6 +24,14 @@ function previewInput(): SaveDecisionInput {
     explanation: 'I compared the source and prior decision.', acknowledgedEvidence: true }
 }
 describe('ServiceM8 native Ops Dashboard HTML', () => {
+  it('opens the Loss Review editor inside the queue with the active filter', () => {
+    const row = reviewFixture()
+    const doc = documentFor(renderOpsScreen({ view: 'loss-review', cases: [row], source: null,
+      navigation: { view: 'loss-review', q: row.jobNumber }, editor: { view: 'loss-detail', row, returnTo: { view: 'loss-review', q: row.jobNumber, inline: true } } }, context))
+    const correction = doc.querySelector<HTMLFormElement>('table[aria-label="Board 6 loss review queue"] form.review-form:has(input[name=action][value=correct])')!
+    expect(correction?.querySelector<HTMLInputElement>('input[name=returnQ]')?.value).toBe(row.jobNumber)
+    expect(correction?.querySelector<HTMLInputElement>('input[name=returnInline]')?.value).toBe('true')
+  })
   it('keeps the loss source row as ten table cells and discloses publication metadata', () => {
     const row = reviewFixture({ board6: { sourceAsOf: '2026-12-02', cells: ['Source 0', 'Source 1', 'Source 2', 'Source 3', 'Source 4', 'Source 5', 'Source 6', 'Source 7', 'Source 8', 'Source 9'] } })
     const doc = documentFor(renderOpsScreen({ view: 'loss-detail', row }, context))

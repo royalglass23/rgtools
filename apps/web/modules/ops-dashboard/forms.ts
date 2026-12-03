@@ -4,7 +4,7 @@ import { DASHBOARD_PAGE_SIZES } from '@/modules/kanban/work-orders'
 import { TRACKED_PERIODS } from '@/modules/quote-tracker/quote-period'
 import { parseQuoteListFilters } from '@/modules/quote-tracker/list-filters'
 
-const RETURN_FIELDS = ['returnQ', 'returnPage', 'returnPageSize', 'returnReviewState', 'returnOutcome']
+const RETURN_FIELDS = ['returnQ', 'returnPage', 'returnPageSize', 'returnReviewState', 'returnOutcome', 'returnInline']
 
 /** Native form transport only. Authentication and domain validation remain server-side. */
 export function parseOpsSubmission(form: FormData): OpsSubmission {
@@ -50,6 +50,7 @@ export function parseOpsSubmission(form: FormData): OpsSubmission {
     if (!RETURN_FIELDS.some(key => fields.has(key))) return undefined
     return {
       view: 'loss-review',
+      ...(choice('returnInline', ['true']) === 'true' ? { inline: true as const } : {}),
       ...(fields.has('returnQ') ? { q: text('returnQ', 100, false) } : {}),
       ...(fields.has('returnPage') ? { page: integer('returnPage', 1, 10000) } : {}),
       ...(fields.has('returnPageSize') ? { pageSize: pageSize('returnPageSize') } : {}),

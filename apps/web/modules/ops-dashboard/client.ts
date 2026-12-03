@@ -22,6 +22,7 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
   const expiryTimer = setTimeout(expire, Math.min(expiresAt - Date.now(), 2147483647));
   const bootstrap = document.querySelector('[data-ops-bootstrap]');
   if (bootstrap && new URL(bootstrap.action).origin !== location.origin) { bootstrap.submit(); return; }
+  document.querySelector('[data-inline-loss-editor]')?.focus();
   function setupPreviews() {
     let active = null, closeTimer, skipFocus = false;
     const remove = [];

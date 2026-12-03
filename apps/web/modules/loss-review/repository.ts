@@ -23,15 +23,18 @@ function reviewContent(source: NormalizedLossCase): string {
   return stable({ legacy: legacyReviewValues(source.legacy), suggestion: source.suggestion,
     evidence: source.evidence.slice().sort((a, b) => a.sourceId.localeCompare(b.sourceId)) })
 }
-async function readCases(database: Reader, jobUuid?: string): Promise<LossReviewCase[]> {
+async function readCases(database: Reader, jobUuid?: string | string[], latestOnly = false): Promise<LossReviewCase[]> {
+  const match = (column: typeof lossReviewCases.jobUuid | typeof lossReviewDecisions.jobUuid) =>
+    Array.isArray(jobUuid) ? inArray(column, jobUuid) : jobUuid ? eq(column, jobUuid) : undefined
   const rows = await database.select({ identity: lossReviewCases, snapshot: lossReviewSnapshots, observation: lossReviewObservations.data })
     .from(lossReviewCases)
     .innerJoin(lossReviewSnapshots, eq(lossReviewCases.latestSnapshotId, lossReviewSnapshots.id))
     .innerJoin(lossReviewObservations, and(eq(lossReviewObservations.jobUuid, lossReviewCases.jobUuid), eq(lossReviewObservations.snapshotId, lossReviewCases.latestSnapshotId)))
-    .where(jobUuid ? eq(lossReviewCases.jobUuid, jobUuid) : undefined)
+    .where(match(lossReviewCases.jobUuid))
     .orderBy(asc(lossReviewCases.jobNumber))
   if (!rows.length) return []
-  const decisions = await database.select().from(lossReviewDecisions).where(jobUuid ? eq(lossReviewDecisions.jobUuid, jobUuid) : undefined).orderBy(asc(lossReviewDecisions.revision))
+  const decisions = await database.select().from(lossReviewDecisions).where(and(match(lossReviewDecisions.jobUuid), latestOnly
+    ? sql`exists (select 1 from ${lossReviewCases} where ${lossReviewCases.jobUuid} = ${lossReviewDecisions.jobUuid} and ${lossReviewCases.revision} = ${lossReviewDecisions.revision})` : undefined)).orderBy(asc(lossReviewDecisions.revision))
   const latestDecisions = new Map(decisions.map(item => [item.jobUuid, item]))
   const priorIds = [...new Set(rows.flatMap(({ identity, snapshot }) => {
     const decision = latestDecisions.get(identity.jobUuid)
@@ -55,6 +58,22 @@ async function readCases(database: Reader, jobUuid?: string): Promise<LossReview
 }
 export async function readLossReviewCases(database: LossReviewDatabase = db): Promise<LossReviewCase[]> {
   return readCases(database)
+}
+export async function readBoard6StaffDecisions(jobUuids: string[], publicationId: string, database: LossReviewDatabase = db) {
+  return database.transaction(async tx => {
+    if ((await readLatestBoard6PublicationMeta(tx))?.publicationId !== publicationId) return null
+    if (!jobUuids.length) return []
+    const cases = new Map((await readCases(tx, jobUuids, true)).map(row => [row.jobUuid, row]))
+    if (jobUuids.some(jobUuid => cases.get(jobUuid)?.publicationId !== publicationId || !cases.get(jobUuid)?.board6)) return null
+    return jobUuids.map(jobUuid => {
+      const row = cases.get(jobUuid)
+      if (!row?.decision) return { jobUuid, decision: null }
+      const saved = row.decision
+      return { jobUuid, decision: { revision: saved.revision, outcome: saved.values.outcome,
+        clientReason: saved.values.clientReason, nextCheck: saved.values.nextCheck,
+        needsRereview: row.needsRereview || row.legacyConflict } }
+    })
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
 }
 export async function readLossReviewCase(jobUuid: string, database: LossReviewDatabase = db): Promise<LossReviewCase | null> {
   if (!UUID.test(jobUuid)) throw new LossReviewError('Invalid job identity.')
