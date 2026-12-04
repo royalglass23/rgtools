@@ -36,13 +36,14 @@ pending release and native visual acceptance.
 
 Loss Review includes review-state/outcome filters and keeps your search, page and
 filters when returning from a review. Updated source data does not replace an open
-draft or preview; a notice lets you know newer data is available.
+draft; a notice lets you know newer data is available.
 
 In Loss Review, open **Review loss**, compare the confirmed staff decision with the
-unreviewed suggestion, and inspect evidence/source/date. Choose **Confirm**, **Correct**
-or **Keep Unknown**, then preview before **Save decision**. Edits and previews do not
-save automatically. Existing decisions remain in history. A changed source or competing
-review can reject a stale save while retaining the draft for comparison.
+unreviewed suggestion, and inspect the supporting evidence. Choose **Confirm** to use
+a supported suggestion or **Correct decision** to enter your own review. Choose **Unknown**
+under **Outcome** when you can’t establish the reason. Click **Save decision** to record
+the review. The confirmation shows its revision number. Existing decisions remain in
+history. A changed source or competing review can reject a stale save and keep the draft.
 
 Open Loss Review through **Add-ons → RGTools**. The duplicate **Review loss** shortcut
 has been removed from individual job menus.

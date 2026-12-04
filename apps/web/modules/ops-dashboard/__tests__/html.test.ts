@@ -164,17 +164,17 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     expect(document.querySelector('a')?.getAttribute('href')).toBe(`https://go.servicem8.com/OpenJob/${row.jobUuid}`)
     expect([...document.querySelectorAll('button')].find(button => button.textContent === 'Confirm')?.disabled).toBe(true)
   })
-  it('roundtrips correction and Keep Unknown native forms as preview commands', () => {
+  it('saves directly and offers Unknown as an outcome instead of a separate action', () => {
     const document = documentFor(renderOpsScreen({ view: 'loss-detail', row: reviewFixture() }, context))
     const correction = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=action]')?.getAttribute('value') === 'correct')!
     expect(correction.closest('details')?.querySelector('summary.btn-primary')?.textContent).toBe('Correct decision')
-    expect(correction.querySelector('button[type=submit]')?.textContent).toBe('Preview decision')
+    expect(correction.querySelector('button[type=submit]')?.textContent).toBe('Save decision')
     expect(correction.querySelectorAll('textarea')).toHaveLength(1)
     correction.querySelector<HTMLTextAreaElement>('textarea[name=explanation]')!.value = 'Client confirmed the budget issue.'
-    expect(nativeSubmission(correction as HTMLFormElement).command).toMatchObject({ kind: 'preview', input: { action: 'correct', explanation: 'Client confirmed the budget issue.', values: { clientReason: 'Price / budget', explanation: 'Client confirmed the budget issue.', reviewerAndDate: '' } } })
-    const unknown = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=action]')?.getAttribute('value') === 'keep_unknown')!
-    unknown.querySelector<HTMLTextAreaElement>('textarea[name=decisionExplanation]')!.value = 'Evidence is unavailable.'
-    expect(nativeSubmission(unknown as HTMLFormElement).command).toMatchObject({ kind: 'preview', input: { action: 'keep_unknown', values: { explanation: 'Evidence is unavailable.' } } })
+    expect(nativeSubmission(correction as HTMLFormElement).command).toMatchObject({ kind: 'save-review', input: { action: 'correct', explanation: 'Client confirmed the budget issue.', values: { clientReason: 'Price / budget', explanation: 'Client confirmed the budget issue.', reviewerAndDate: '' } } })
+    expect(correction.querySelector('select[name=outcome] option[value=Unknown]')).not.toBeNull()
+    expect(document.querySelector('input[name=action][value=keep_unknown]')).toBeNull()
+    expect(document.querySelector('input[name=command][value=preview]')).toBeNull()
   })
   it('saves only the signed preview token and retains an editable draft separately', () => {
     const row = reviewFixture(), input = previewInput()
@@ -185,8 +185,8 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     expect(document.body.textContent).toContain('Before — saved staff values')
     expect(document.body.textContent).toContain('After — proposed values')
     expect(document.body.textContent).toContain('Edit retained draft')
-    const edit = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=command]')?.getAttribute('value') === 'preview')!
-    expect(nativeSubmission(edit as HTMLFormElement).command).toEqual({ kind: 'preview', input })
+    const edit = [...document.querySelectorAll('form')].find(element => element.querySelector('input[name=command]')?.getAttribute('value') === 'save-review')!
+    expect(nativeSubmission(edit as HTMLFormElement).command).toEqual({ kind: 'save-review', input })
   })
   it('shows actual empty states and retains stale drafts without automatic saving', () => {
     expect(documentFor(renderOpsScreen({ view: 'work-orders', latest: null, navigation: { view: 'work-orders' } }, context)).body.textContent).toContain('No Kanban publication received yet.')

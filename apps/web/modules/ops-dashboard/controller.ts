@@ -192,10 +192,10 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
           return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row, returnTo, publicationVersion, preview: { input, ...result, token } }), context), config.baseUrl, context.scriptNonce)
         }
         // The domain transaction rechecks revision/snapshot and immutable request identity.
-        await deps.save(input, { id: actor.id, name: actor.name })
+        const saved = await deps.save(input, { id: actor.id, name: actor.name })
         const updated = await deps.loss(input.jobUuid)
         if (!updated) throw new Error('Saved review readback unavailable')
-        return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row: updated, returnTo, publicationVersion, notice: 'Decision saved.' }), context), config.baseUrl, context.scriptNonce)
+        return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row: updated, returnTo, publicationVersion, notice: `Decision saved. Revision ${saved.decision.revision}.` }), context), config.baseUrl, context.scriptNonce)
       } catch (error) {
         if (error instanceof RequestError) return errorResponse(400, error.message)
         if (!context || error instanceof AccessError || error instanceof OpsAuthError) return errorResponse(403, 'Open RGTools again from your authorised ServiceM8 login.')

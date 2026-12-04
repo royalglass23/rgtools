@@ -25,6 +25,21 @@ describe('RGTools embedded client behaviour', () => {
   })
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+  it('posts the direct save to the form URL even when the action field shadows the DOM property', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<form action="http://localhost:3000/api/ops-dashboard/view" data-test-review><input type="hidden" name="session" value="signed-session"><input type="hidden" name="command" value="save-review"><input type="hidden" name="action" value="correct"><button>Save decision</button></form>')
+    const form = document.querySelector<HTMLFormElement>('[data-test-review]')!
+    Object.defineProperty(form, 'action', { value: form.elements.namedItem('action') })
+    fetchMock.mockResolvedValueOnce({ status: 200, ok: true, headers: new Headers({ 'content-type': 'text/html' }), text: async () => `<body data-ops-view="home" data-session-expires-at="${Math.floor(Date.now() / 1000) + 600}"><p>Decision saved.</p></body>` })
+    window.eval(OPS_CLIENT_SCRIPT)
+    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+    await settle()
+    expect(fetchMock).toHaveBeenCalledWith('http://localhost:3000/api/ops-dashboard/view', expect.objectContaining({ method: 'POST' }))
+    const request = fetchMock.mock.calls[0]?.[1] as { body: URLSearchParams }
+    expect(request.body.get('command')).toBe('save-review')
+    expect(request.body.get('action')).toBe('correct')
+    expect(document.body.textContent).toContain('Decision saved.')
+  })
+
   it('shows only the fields for the selected correction outcome and preserves drafts when switching', () => {
     document.body.insertAdjacentHTML('beforeend', `<form data-correction-form>
       <select name="outcome"><option>Unknown</option><option>Lost</option><option>On hold</option><option>RG declined / no quote</option></select>

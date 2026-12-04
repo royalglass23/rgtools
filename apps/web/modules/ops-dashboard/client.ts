@@ -105,7 +105,8 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
   }
   cleanupPreviews = setupPreviews();
   async function request(form) {
-    const target = new URL(form.action);
+    // Review forms also have an input named action. Read the URL attribute explicitly.
+    const target = new URL(form.getAttribute('action'));
     if (target.origin !== location.origin || target.pathname !== '/api/ops-dashboard/view' || target.search || target.hash) throw new Error('Unapproved dashboard endpoint');
     const response = await fetch(target.toString(), {
       method: 'POST', credentials: 'omit', mode: 'same-origin', redirect: 'error',

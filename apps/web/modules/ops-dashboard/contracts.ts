@@ -54,6 +54,7 @@ export interface OpsLossNavigation {
 export type OpsCommand =
   | { kind: 'navigate'; navigation: OpsNavigation }
   | { kind: 'preview'; input: SaveDecisionInput }
+  | { kind: 'save-review'; input: SaveDecisionInput }
   | { kind: 'save'; previewToken: string }
   | { kind: 'version'; view: 'work-orders' | 'loss-review' }
   | { kind: 'refresh-work-orders' }

@@ -276,6 +276,21 @@ describe('Ops Dashboard staff and domain boundary', () => {
     expect(deps.verifyPreview).toHaveBeenCalledWith('bound-preview', session, config, expect.any(Date))
     expect(deps.save).toHaveBeenCalledWith(input, { id: actor.id, name: actor.name })
   })
+  it('saves Unknown directly for a linked admin and reports the saved revision', async () => {
+    const { deps, handlers } = fixture()
+    const draft = { session: 'session-token', command: 'save-review', jobUuid: input.jobUuid,
+      expectedRevision: String(input.expectedRevision), expectedSnapshotId: input.expectedSnapshotId, requestId: input.requestId,
+      action: 'correct', outcome: 'Unknown', explanation: 'No reliable evidence.' }
+    expect((await handlers.view(formRequest(draft))).status).toBe(200)
+    expect(deps.issuePreview).not.toHaveBeenCalled()
+    expect(deps.verifyPreview).not.toHaveBeenCalled()
+    expect(deps.save).toHaveBeenCalledWith(expect.objectContaining({ action: 'correct', explanation: 'No reliable evidence.',
+      values: expect.objectContaining({ outcome: 'Unknown', clientReason: 'Unknown' }) }), { id: actor.id, name: actor.name })
+    expect(deps.render).toHaveBeenCalledWith(expect.objectContaining({ notice: 'Decision saved. Revision 1.' }), expect.any(Object))
+    const staff = fixture({ actor: async () => ({ ...actor, role: 'staff' }) })
+    expect((await staff.handlers.view(formRequest(draft))).status).toBe(403)
+    expect(staff.deps.save).not.toHaveBeenCalled()
+  })
   it('retains a stale review draft and does not report the rejected save as successful', async () => {
     const { deps, handlers } = fixture({ save: async () => { throw new LossReviewError('This review changed.', 'conflict') } })
     expect((await handlers.view(formRequest({ session: 'session-token', command: 'save', previewToken: 'bound-preview' }))).status).toBe(409)
