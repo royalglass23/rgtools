@@ -1,5 +1,5 @@
 // Static, nonce-authorised script. Operational capabilities remain in POST bodies.
-export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
+export const OPS_CLIENT_SCRIPT = String.raw`(function start(openLossHistory = false) {
   const body = document.body;
   const status = document.querySelector('[data-ops-status]');
   const expiresAt = Number(body.dataset.sessionExpiresAt) * 1000;
@@ -22,7 +22,7 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
   const expiryTimer = setTimeout(expire, Math.min(expiresAt - Date.now(), 2147483647));
   const bootstrap = document.querySelector('[data-ops-bootstrap]');
   if (bootstrap && new URL(bootstrap.action).origin !== location.origin) { bootstrap.submit(); return; }
-  document.querySelector('[data-inline-loss-editor]')?.focus();
+  document.querySelector(openLossHistory ? '#loss-decision-history' : '[data-inline-loss-editor]')?.focus();
   document.querySelectorAll('[data-correction-form]').forEach(form => {
     const outcome = form.elements.namedItem('outcome');
     const nextCheck = form.elements.namedItem('nextCheck');
@@ -140,7 +140,7 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start() {
       disposed = true;
       document.title = page.title;
       body.replaceWith(document.importNode(page.body, true));
-      start();
+      start(form.hasAttribute('data-open-loss-history'));
     } catch {
       if (!expired && !disposed) announce('The request could not complete. Your draft is retained; check the saved review before retrying.');
     } finally {

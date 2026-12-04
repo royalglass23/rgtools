@@ -47,6 +47,9 @@ describe('native read-only Quote Tracker dashboard', () => {
     expect(submission(detail).command).toMatchObject({ kind: 'navigate', navigation: { view: 'quote-detail', trackedIn: '14', attentionPage: 2, quoteFrom: 'quote-tracker' } })
     const activityNext = [...doc.querySelectorAll('nav[aria-label="Recent activity pages"] form')].find(form => form.querySelector('button')?.textContent === 'Next') as HTMLFormElement
     expect(submission(activityNext).command).toMatchObject({ navigation: { attentionPage: 2, activityPage: 2, trackedIn: '14' } })
+    const activitySize = doc.querySelector<HTMLSelectElement>('.page-meta select[name=activitySize]')!
+    activitySize.value = '10'
+    expect(submission(activitySize.form!).command).toMatchObject({ navigation: { attentionPage: 2, activityPage: 1, activitySize: 10, trackedIn: '14' } })
     for (const form of doc.forms) expect(() => submission(form)).not.toThrow()
   })
   it('keeps list filters and shows a read-only empty state without tracked-link actions', () => {
@@ -54,6 +57,9 @@ describe('native read-only Quote Tracker dashboard', () => {
     expect(doc.body.textContent).toContain('No matching tracked quotes.')
     expect(doc.querySelector<HTMLSelectElement>('select[name=quoteStatus]')?.value).toBe('hot')
     expect(doc.querySelector<HTMLSelectElement>('select[name=trackedIn]')?.value).toBe('7')
+    const pageSize = doc.querySelector<HTMLSelectElement>('.table-scroll ~ .page-footer .page-meta select[name=pageSize]')!
+    pageSize.value = '20'
+    expect(submission(pageSize.form!).command).toMatchObject({ navigation: { page: 1, pageSize: 20, quoteStatus: 'hot', trackedIn: '7' } })
     for (const form of doc.forms) expect(() => submission(form)).not.toThrow()
     expect([...doc.querySelectorAll('input[name=command]')].every(input => input.getAttribute('value') === 'navigate')).toBe(true)
   })

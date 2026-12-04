@@ -4,7 +4,6 @@ export const OPS_STYLES = String.raw`
 body[data-ops-view] *{box-sizing:border-box}
 body[data-ops-view]{font-family:Arial,sans-serif;margin:0;padding:20px;color:var(--ink);background:var(--surface);font-size:14px;line-height:1.45}
 body[data-ops-view] main{max-width:1600px;margin:auto}
-body[data-ops-view] header{margin-bottom:16px}
 body[data-ops-view] h1{font-size:22px;line-height:1.25;margin:16px 0 8px}
 body[data-ops-view] h2{font-size:18px;margin:0 0 12px}
 body[data-ops-view] h3{font-size:15px;margin:0 0 8px}
@@ -30,7 +29,18 @@ body[data-ops-view] summary{cursor:pointer;min-height:32px;padding:6px 0}
 body[data-ops-view] nav.toolbar,body[data-ops-view] .toolbar,body[data-ops-view] .comparison{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
 body[data-ops-view] .toolbar{padding:12px 0}
 body[data-ops-view] .toolbar form,body[data-ops-view] .toolbar label{margin:0}
+body[data-ops-view] .toolbar.filter-toolbar{align-items:end}
+body[data-ops-view] .filter-toolbar label{display:grid;gap:4px}
+body[data-ops-view] .filter-toolbar input:not([type=hidden]),body[data-ops-view] .filter-toolbar select,body[data-ops-view] .filter-toolbar button{height:40px;margin:0}
 body[data-ops-view] .navigation-form{display:inline-block;margin:0}
+body[data-ops-view] .page-footer{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:end;gap:8px;padding:12px 0}
+body[data-ops-view] .page-navigation{grid-column:2;display:flex;justify-content:center;gap:8px}
+body[data-ops-view] .page-meta{grid-column:3;display:flex;justify-content:flex-end;flex-wrap:wrap;align-items:center;gap:8px;text-align:right}
+body[data-ops-view] .page-size-control{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;margin:0}
+body[data-ops-view] .page-size-control label{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;margin:0}
+body[data-ops-view] .page-size-control select{min-height:36px;margin:0}
+body[data-ops-view] .page-count{font-size:13px;color:var(--secondary);font-variant-numeric:tabular-nums}
+body[data-ops-view] .dashboard-footer{max-width:1600px;margin:24px auto 0;padding:16px 0 8px;border-top:1px solid var(--border);text-align:center}
 body[data-ops-view] .comparison{align-items:stretch;gap:24px}
 body[data-ops-view] .comparison>section{flex:1;min-width:260px;border-top:2px solid var(--border);padding-top:16px}
 body[data-ops-view] .table-scroll{overflow-x:auto;border:1px solid var(--border);border-radius:3px}
@@ -60,6 +70,8 @@ body[data-ops-view] .review-form{max-width:780px}
 body[data-ops-view] .review-form label{max-width:650px}
 body[data-ops-view] .review-form input:not([type=checkbox]):not([type=hidden]),body[data-ops-view] .review-form select{width:100%}
 body[data-ops-view] .loss-review-trigger{margin-top:8px;background:var(--accent-soft);border-color:var(--accent);font-weight:600}
+body[data-ops-view] .loss-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+body[data-ops-view] .loss-row-actions .loss-review-trigger{margin-top:0}
 body[data-ops-view] .review-action>summary{display:inline-flex;align-items:center;gap:10px;font-weight:600;list-style:none}
 body[data-ops-view] .review-action>summary::-webkit-details-marker{display:none}
 body[data-ops-view] .review-action>summary::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin-bottom:4px}
@@ -71,6 +83,8 @@ body[data-ops-view] .review-footer{display:flex;align-items:center;flex-wrap:wra
 body[data-ops-view] .review-footer form{margin:0}
 body[data-ops-view] .review-unavailable button{margin-right:8px}
 body[data-ops-view] .review-context{border-top:1px solid var(--border);padding-top:8px}
+body[data-ops-view] .review-history{border-top:1px solid var(--border);padding-top:16px;scroll-margin-block:16px}
+body[data-ops-view] .review-history summary{font-weight:600}
 body[data-ops-view] .material-trigger{display:block;color:var(--accent);text-decoration:underline;text-decoration-style:dotted;text-underline-offset:4px;padding:6px 0;min-height:40px;border:0;background:transparent;text-align:left}
 body[data-ops-view] .material-trigger:hover,body[data-ops-view] .material-trigger:focus,body[data-ops-view] .material-trigger:active{background:transparent}
 body[data-ops-view] .ops-preview{position:fixed;z-index:1000;width:min(32rem,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:16px;background:var(--surface);border:1px solid var(--strong-border);border-radius:3px;box-shadow:0 6px 24px #102b3a26}
@@ -105,9 +119,6 @@ body[data-ops-view] .quote-rows .quote-last-opened{font-size:12px;color:var(--mu
 body[data-ops-view] .engagement-details{margin:6px 0 0}
 body[data-ops-view] .engagement-details summary{font-size:12px;color:var(--accent);padding:4px 0;min-height:28px}
 body[data-ops-view] .engagement-details .values{font-size:13px;background:var(--canvas);padding:12px;margin:0;grid-template-columns:1fr 1fr}
-body[data-ops-view] .quote-sections .toolbar{font-size:12px;gap:8px}
-body[data-ops-view] .quote-sections .toolbar select{padding:6px}
-body[data-ops-view] .quote-sections .toolbar button{font-size:12px;padding:6px 8px}
 body[data-ops-view] .quote-detail-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px}
 body[data-ops-view] .quote-detail-layout>section{min-width:0}
 @media(max-width:800px){body[data-ops-view]{padding:12px}
@@ -117,6 +128,8 @@ body[data-ops-view] .comparison>section{min-width:100%}
 body[data-ops-view] .quote-progress li{grid-template-columns:1fr;gap:0}
 body[data-ops-view] .progress-meta{padding:0 8px 8px}
 body[data-ops-view] .toolbar{align-items:stretch}
+body[data-ops-view] .page-footer{grid-template-columns:minmax(0,1fr)}
+body[data-ops-view] .page-navigation,body[data-ops-view] .page-meta{grid-column:1}
 body[data-ops-view] .values{grid-template-columns:minmax(110px,1fr) minmax(0,2fr)}
 }
 `
