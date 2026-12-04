@@ -5,7 +5,7 @@ import { parseOpsSubmission } from '../forms'
 import { publicationFixture } from '@/modules/kanban/__tests__/publication-fixture'
 import { reviewFixture } from '@/modules/loss-review/__tests__/ui-fixtures'
 import { BOARD6_COLUMNS } from '@/modules/loss-review/board6'
-import { emptyReviewValues, type SaveDecisionInput } from '@/modules/loss-review/domain'
+import { emptyReviewValues, type LossDecision, type SaveDecisionInput } from '@/modules/loss-review/domain'
 
 const context = { session: 'session<&"value', actionUrl: 'https://www.rgtools.co.nz/api/ops-dashboard/view', reviewerName: 'Fictional reviewer', canReviewLosses: true, scriptNonce: 'trusted-render-nonce', sessionExpiresAt: 1900000000 }
 const documentFor = (html: string) => new DOMParser().parseFromString(html, 'text/html')
@@ -114,7 +114,10 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     expect(document.querySelector('tbody')?.textContent).toContain('Source reason')
     expect(document.querySelector('tbody')?.textContent).toContain('Unreviewed suggestion:')
     expect(document.querySelector('tbody')?.textContent).toContain('Confirmed human reason: No confirmed decision')
-    expect(document.body.textContent).toContain('Page 2 of 2')
+    expect(document.querySelector('.table-scroll + .page-footer .page-count')?.textContent).toBe('Page 2 of 2')
+    expect(document.querySelector('.page-meta select[name=pageSize]')).not.toBeNull()
+    expect(document.querySelector('.page-navigation button:disabled')?.textContent).toBe('Next')
+    expect(document.querySelector('main + footer nav button')?.textContent).toBe('Home — RGTools')
   })
   it('keeps Table A and B pages and sizes independent', () => {
     const publication = publicationFixture()
@@ -125,6 +128,9 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     expect(document.querySelectorAll('table[aria-label="Due work order products"] tbody tr')).toHaveLength(10)
     const next = [...document.forms].find(form => form.querySelector('input[name=itemsPage][value="2"]'))!
     expect(nativeSubmission(next).command).toMatchObject({ kind: 'navigate', navigation: { page: 2, pageSize: 5, itemsPage: 2, itemsPageSize: 10 } })
+    const size = document.querySelector<HTMLSelectElement>('.page-meta select[name=itemsPageSize]')!
+    size.value = '20'
+    expect(nativeSubmission(size.form!).command).toMatchObject({ kind: 'navigate', navigation: { page: 2, pageSize: 5, itemsPage: 1, itemsPageSize: 20 } })
   })
   it('shows publication history and exact before/after change details', () => {
     const event = { version: 1 as const, publisher: 'kanban-bot' as const, hash: 'fictional', publicationId: '41200000-0000-4000-8000-000000000020', sourceAsOf: '2026-12-02T00:00:00.000Z', generatedAt: '2026-12-02T00:01:00.000Z', receivedAt: '2026-12-02T00:02:00.000Z', outcome: 'published' as const, initial: false, tableCounts: { jobs: 7, products: 13 }, counts: { added: 0, removed: 0, changed: 1 }, changes: { added: [], removed: [], changed: [{ table: 'jobs' as const, id: 'job1', column: 3, label: 'Approx install date', before: 'Original\nsource', after: 'Revised & source' }] } }
@@ -163,6 +169,26 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     expect(document.body.textContent).toContain('Decision history')
     expect(document.querySelector('a')?.getAttribute('href')).toBe(`https://go.servicem8.com/OpenJob/${row.jobUuid}`)
     expect([...document.querySelectorAll('button')].find(button => button.textContent === 'Confirm')?.disabled).toBe(true)
+  })
+  it('links a reviewed row directly to visible decision history, newest first', () => {
+    const first: LossDecision = {
+      id: 'first', revision: 1, action: 'correct', values: emptyReviewValues(), evidenceIds: [],
+      explanation: 'First review', actorId: 'reviewer', reviewerName: 'Staff reviewer',
+      reviewedAt: '2026-12-02T00:00:00.000Z', snapshotId: 'original',
+    }
+    const second = { ...first, id: 'second', revision: 2, explanation: 'Second review' }
+    const row = reviewFixture({ decision: second, history: [first, second], revision: 2 })
+    const navigation = { view: 'loss-review' as const, q: row.jobNumber, pageSize: 10 }
+    const queue = { view: 'loss-review' as const, cases: [row], source: null, navigation }
+    const openHistory = documentFor(renderOpsScreen(queue, context)).querySelector<HTMLFormElement>('form[data-open-loss-history]')!
+    expect(openHistory.querySelector('button')?.textContent).toBe('View history (2)')
+    expect(nativeSubmission(openHistory).command).toMatchObject({ kind: 'navigate', navigation: { view: 'loss-detail', jobUuid: row.jobUuid, returnTo: { ...navigation, inline: true } } })
+    const editor = documentFor(renderOpsScreen({ ...queue, editor: { view: 'loss-detail', row } }, context))
+    const history = editor.querySelector('#loss-decision-history')!
+    expect(editor.querySelector('a[href="#loss-decision-history"]')?.textContent).toBe('View history (2)')
+    expect(history.closest('details')).toBeNull()
+    expect(history.querySelector('h2')?.textContent).toBe('Decision history (2)')
+    expect([...history.querySelectorAll('summary')].map(summary => summary.textContent?.split(' · ')[0])).toEqual(['Revision 2', 'Revision 1'])
   })
   it('saves directly and offers Unknown as an outcome instead of a separate action', () => {
     const document = documentFor(renderOpsScreen({ view: 'loss-detail', row: reviewFixture() }, context))

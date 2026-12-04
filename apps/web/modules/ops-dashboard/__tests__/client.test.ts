@@ -40,6 +40,18 @@ describe('RGTools embedded client behaviour', () => {
     expect(document.body.textContent).toContain('Decision saved.')
   })
 
+  it('focuses the decision history when opened from a Loss Review row', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<form action="http://localhost:3000/api/ops-dashboard/view" data-open-loss-history><input name="command" value="navigate"><button>View history (2)</button></form>')
+    fetchMock.mockResolvedValueOnce({
+      status: 200, ok: true, headers: new Headers({ 'content-type': 'text/html' }),
+      text: async () => `<body data-ops-view="loss-review" data-session-expires-at="${Math.floor(Date.now() / 1000) + 600}"><div data-inline-loss-editor tabindex="-1"><section id="loss-decision-history" tabindex="-1"><h2>Decision history (2)</h2></section></div></body>`,
+    })
+    window.eval(OPS_CLIENT_SCRIPT)
+    document.querySelector('[data-open-loss-history]')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+    await settle()
+    expect(document.activeElement?.id).toBe('loss-decision-history')
+  })
+
   it('shows only the fields for the selected correction outcome and preserves drafts when switching', () => {
     document.body.insertAdjacentHTML('beforeend', `<form data-correction-form>
       <select name="outcome"><option>Unknown</option><option>Lost</option><option>On hold</option><option>RG declined / no quote</option></select>
