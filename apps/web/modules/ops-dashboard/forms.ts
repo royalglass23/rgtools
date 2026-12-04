@@ -131,7 +131,7 @@ export function parseOpsSubmission(form: FormData): OpsSubmission {
     if (fields.has('outcome')) navigation.outcome = choice('outcome', OPS_REVIEW_OUTCOMES)
     return { session, command: { kind: 'navigate', navigation } }
   }
-  if (command !== 'preview') throw new Error('Unknown form command.')
+  if (command !== 'preview' && command !== 'save-review') throw new Error('Unknown form command.')
   exact(['jobUuid', 'expectedRevision', 'expectedSnapshotId', 'requestId', 'action', 'outcome', 'clientReason', 'internalReason', 'explanation', 'evidenceBasis', 'sourceAndDate', 'nextCheck', 'decisionExplanation', 'acknowledgedEvidence', 'evidenceId', ...RETURN_FIELDS])
   const action = text('action', 16), outcome = text('outcome', 32)
   const evidenceBasis = action === 'correct' && !fields.has('evidenceBasis') ? 'Unknown' : text('evidenceBasis', 32)
@@ -148,7 +148,7 @@ export function parseOpsSubmission(form: FormData): OpsSubmission {
     ? outcome === 'RG declined / no quote' ? 'Not applicable' : 'Unknown'
     : text('clientReason', 8000, false)
   const returnTo = returnNavigation()
-  return { session, ...(returnTo ? { returnTo } : {}), command: { kind: 'preview', input: {
+  return { session, ...(returnTo ? { returnTo } : {}), command: { kind: command, input: {
     jobUuid: uuid('jobUuid'), expectedRevision: integer('expectedRevision', 0, Number.MAX_SAFE_INTEGER), expectedSnapshotId: uuid('expectedSnapshotId'), requestId: uuid('requestId'),
     action: action as DecisionAction, evidenceIds, explanation, acknowledgedEvidence: acknowledged === 'on',
     values: { outcome: outcome as LossOutcome, clientReason, internalReason: text('internalReason', 8000, false),

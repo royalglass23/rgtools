@@ -54,9 +54,9 @@ describe('Ops Dashboard native POST contract', () => {
     } })
   })
   it('accepts a single correction note when outcome-specific controls are omitted', () => {
-    const base = { ...previewFields(), action: 'correct', clientReason: undefined, evidenceBasis: undefined,
+    const base = { ...previewFields(), command: 'save-review', action: 'correct', clientReason: undefined, evidenceBasis: undefined,
       decisionExplanation: undefined, explanation: 'The reason could not be verified.' }
-    expect(parseOpsSubmission(form(base)).command).toMatchObject({ kind: 'preview', input: {
+    expect(parseOpsSubmission(form(base)).command).toMatchObject({ kind: 'save-review', input: {
       explanation: base.explanation,
       values: { clientReason: 'Unknown', evidenceBasis: 'Unknown', explanation: base.explanation },
     } })

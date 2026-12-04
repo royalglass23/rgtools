@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { filterPublishedOutput, TABLE_A_SOURCE_HEADERS, TABLE_B_SOURCE_HEADERS } from '@/modules/kanban/published-output'
 import { filterPublishedGroups, groupPublishedProducts } from '@/modules/kanban/grouped-published-output'
 import { BOARD6_COLUMNS } from '@/modules/loss-review/board6'
-import { CATEGORIES, EVIDENCE_BASES, OUTCOMES, UUID, canConfirm, canKeepUnknown, currentReviewValues, hasLegacyEntry,
+import { CATEGORIES, EVIDENCE_BASES, OUTCOMES, UUID, canConfirm, currentReviewValues, hasLegacyEntry,
   type DecisionAction, type LossReviewCase, type LossReviewValues, type SaveDecisionInput } from '@/modules/loss-review/domain'
 import { OPS_DASHBOARDS, OPS_REVIEW_OUTCOMES, OPS_REVIEW_STATES, type OpsLossNavigation, type OpsNavigation, type OpsRenderContext, type OpsScreen } from './contracts'
 import { OPS_CLIENT_SCRIPT } from './client'
@@ -126,14 +126,10 @@ function lossQueue(screen: Extract<OpsScreen, { view: 'loss-review' }>, context:
     + (editor && !visible.some(row => row.jobUuid === editor.row.jobUuid) ? editorRow : '')
   return `<h1>Loss Review</h1>${screen.source ? sourceInfo(screen.source) : '<p>No accepted Kanban Board 6 publication is recorded.</p>'}<p>Reminders on hold. Source evidence and human decisions are separate.</p>${controls(context, nav, state.size)}${table(BOARD6_COLUMNS, sourceRows, 'Board 6 loss review queue')}${!rows.length ? '<p>No matching review cases.</p>' : ''}${pager(context, nav, 'page', state.page, state.pages, 'Loss review pages')}`
 }
-function draftFor(row: LossReviewCase, action: DecisionAction): SaveDecisionInput {
+function draftFor(row: LossReviewCase, action: 'correct' | 'confirm'): SaveDecisionInput {
   const current = currentReviewValues(row), protectedEntry = row.decision || hasLegacyEntry(row.legacy)
   let values = current
   if (action === 'confirm' || action === 'correct' && !protectedEntry) values = row.suggestion ?? current
-  if (action === 'keep_unknown') {
-    const supported = current.outcome === 'Unknown' && ['No response', 'On hold'].includes(row.suggestion?.outcome ?? '') ? row.suggestion! : current
-    values = { ...supported, clientReason: 'Unknown', internalReason: '' }
-  }
   return { jobUuid: row.jobUuid, expectedRevision: row.revision, expectedSnapshotId: row.snapshotId, requestId: randomUUID(), action,
     values: { ...values, reviewerAndDate: '' }, evidenceIds: row.evidence.filter(source => action !== 'correct' || row.decision?.evidenceIds.includes(source.sourceId)).map(source => source.sourceId), explanation: '', acknowledgedEvidence: false }
 }
@@ -163,13 +159,13 @@ function reviewForm(row: LossReviewCase, draft: SaveDecisionInput, context: OpsR
     : values.outcome !== 'Unknown' ? `<fieldset><legend>Supporting evidence</legend>${options}${acknowledgement}</fieldset>` : ''
   const explanation = action === 'keep_unknown' ? `<label>Review note<textarea name="decisionExplanation" rows="3" maxlength="8000" required>${escape(draft.explanation)}</textarea></label>`
     : editable && draft.explanation && draft.explanation !== values.explanation ? `<details><summary>Earlier correction note</summary><label>Correction note<textarea name="decisionExplanation" rows="3" maxlength="8000" required>${escape(draft.explanation)}</textarea></label></details>` : ''
-  return form(context, 'preview', base + returnFields(returnTo), `<fieldset><legend>${actionLabels[action]}</legend>${fields}${explanation}${nextCheck}${evidence}<button type="submit" class="btn btn-primary">Preview decision</button></fieldset>`, 'review-form', editable ? ' data-correction-form' : '')
+  return form(context, 'save-review', base + returnFields(returnTo), `<fieldset><legend>${actionLabels[action]}</legend>${fields}${explanation}${nextCheck}${evidence}<button type="submit" class="btn btn-primary">Save decision</button></fieldset>`, 'review-form', editable ? ' data-correction-form' : '')
 }
 function lossDetail(screen: Extract<OpsScreen, { view: 'loss-detail' }>, context: OpsRenderContext, inlineQueue?: OpsLossNavigation) {
   const { row } = screen
   const back = navigation(context, inlineQueue ?? screen.returnTo ?? { view: 'loss-review' }, inlineQueue ? 'Close review' : 'Back to Loss Review')
   const cancelTarget: OpsNavigation = inlineQueue ?? { view: 'loss-detail', jobUuid: row.jobUuid, returnTo: screen.returnTo }
-  const evidence = `<section><h2>Evidence</h2>${row.evidence.length ? row.evidence.map(source => `<article><h3>${escape(source.sourceId)}</h3><p>${source.synthetic ? 'Synthetic example · ' : ''}Evidence date: ${escape(source.evidenceDate ?? 'Not supplied')} · Basis: ${escape(source.basis)}</p><p>Source reference: ${escape(supplied(source.sourceReference))}</p><p class="source-text">${escape(source.text?.trim() ? source.text : 'Original source body unavailable.')}</p></article>`).join('') : '<p>No source bodies were supplied. Keep Unknown when the reason cannot be established.</p>'}</section>`
+  const evidence = `<section><h2>Evidence</h2>${row.evidence.length ? row.evidence.map(source => `<article><h3>${escape(source.sourceId)}</h3><p>${source.synthetic ? 'Synthetic example · ' : ''}Evidence date: ${escape(source.evidenceDate ?? 'Not supplied')} · Basis: ${escape(source.basis)}</p><p>Source reference: ${escape(supplied(source.sourceReference))}</p><p class="source-text">${escape(source.text?.trim() ? source.text : 'Original source body unavailable.')}</p></article>`).join('') : '<p>No source bodies were supplied. Choose Unknown when the reason cannot be established.</p>'}</section>`
   let editor: string
   if (screen.preview) {
     const { preview } = screen
@@ -178,9 +174,8 @@ function lossDetail(screen: Extract<OpsScreen, { view: 'loss-detail' }>, context
     const changed = screen.draft.expectedRevision !== row.revision || screen.draft.expectedSnapshotId !== row.snapshotId
     editor = `<section><h2>Retained review draft</h2>${changed ? '<p role="alert">The saved review or source changed. Your original draft is retained; cancel and reopen the current review to reconcile before saving.</p>' : ''}${reviewForm(row, screen.draft, context, screen.returnTo)}${navigation(context, cancelTarget, 'Cancel and discard draft')}</section>`
   } else {
-    editor = `<section><h2>Review decision</h2>${row.evidence.length ? '' : '<p>No supporting evidence is available for this job. Use Keep Unknown when the reason can’t be established.</p>'}${(['correct', 'keep_unknown', 'confirm'] as const).map(action => {
-      const allowed = action === 'confirm' ? canConfirm(row) : action === 'keep_unknown' ? canKeepUnknown(row) : true
-      return allowed ? `<details class="review-action" name="loss-review-action"><summary class="btn${action === 'correct' ? ' btn-primary' : ''}">${action === 'correct' ? 'Correct decision' : actionLabels[action]}</summary>${reviewForm(row, draftFor(row, action), context, screen.returnTo)}</details>` : `<p class="review-unavailable"><button type="button" disabled>${actionLabels[action]}</button> ${action === 'confirm' ? 'A supported suggestion is needed to confirm.' : 'Use Correct to change a saved reason.'}</p>`
+    editor = `<section><h2>Review decision</h2>${row.evidence.length ? '' : '<p>No supporting evidence is available for this job. Choose Unknown under Outcome when the reason can’t be established.</p>'}${(['correct', 'confirm'] as const).map(action => {
+      return action === 'correct' || canConfirm(row) ? `<details class="review-action" name="loss-review-action"><summary class="btn${action === 'correct' ? ' btn-primary' : ''}">${action === 'correct' ? 'Correct decision' : actionLabels[action]}</summary>${reviewForm(row, draftFor(row, action), context, screen.returnTo)}</details>` : '<p class="review-unavailable"><button type="button" disabled>Confirm</button> A supported suggestion is needed to confirm.</p>'
     }).join('')}</section>`
   }
   const history = `<section><h2>Decision history</h2>${row.history.length ? row.history.slice().reverse().map(decision => `<details><summary>Revision ${decision.revision} · ${escape(decision.reviewerName)} · ${escape(decision.reviewedAt)}</summary><p>Action: ${escape(decision.action)} · Snapshot: ${escape(decision.snapshotId)}</p>${valuesTable(decision.values)}<p>Review explanation: ${escape(supplied(decision.explanation))}</p><p>Evidence: ${escape(decision.evidenceIds.join('; '))}</p></details>`).join('') : '<p>No human decision revisions recorded.</p>'}</section>`
