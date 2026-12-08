@@ -146,6 +146,7 @@ const ADMIN_ROUTE_BY_SLUG: Record<string, string> = {
   'admin/administration': '/admin/administration',
   'admin/calculator-pricing': '/admin/calculator-pricing',
   'admin/dashboard-settings': '/admin/dashboard-settings',
+  'admin/system-health': '/admin/system-health',
 }
 
 const ADMIN_SORT_ORDER: Record<string, number> = {
@@ -153,6 +154,7 @@ const ADMIN_SORT_ORDER: Record<string, number> = {
   'admin/administration': 0,
   'admin/calculator-pricing': 1,
   'admin/dashboard-settings': 2,
+  'admin/system-health': 3,
 }
 
 function adminItemKey(slug: string) {
@@ -307,6 +309,7 @@ export function buildDashboardNavigation(modules: DashboardModule[], options: { 
   for (const mod of activeModules) {
     const href = ADMIN_ROUTE_BY_SLUG[mod.slug]
     if (!href) continue
+    if (mod.slug === 'admin/system-health') continue
 
     const key = adminItemKey(mod.slug)
     if (!adminItemsByKey.has(key)) {
@@ -317,6 +320,15 @@ export function buildDashboardNavigation(modules: DashboardModule[], options: { 
         href,
       })
     }
+  }
+
+  if (options.isAdmin) {
+    adminItemsByKey.set('admin/system-health', {
+      id: 'system-health',
+      slug: 'admin/system-health',
+      name: 'System Health',
+      href: '/admin/system-health',
+    })
   }
 
   const adminItems = Array.from(adminItemsByKey.values()).toSorted((a, b) => {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add RG-417 System Health to Admin. Track Work Orders publication and the RGTools and ServiceM8 Quote Tracker paths separately, with a failure and recovery timeline, manual issues, and a token-protected readiness endpoint.
+
 - Prepare RG-415's native dashboard presentation repair: aligned Loss Review source cells and compact provenance, accessible material previews, and the existing RGTools visual hierarchy for Quote Tracker. Local candidate; native visual acceptance and release remain pending.
 
 - Release RG-414's read-only Quote Tracker inside ServiceM8 using current Quotes permissions and existing overview/list/detail readers. Remove repeated RGTools labels and the registered per-job Review loss action. All three native dashboards, quote period/list/detail/back/paging, Work Orders history and Loss Review filters passed administrator-session checks on 3 December 2026. Signed identity/session/role checks remain intact; real Board 6 data publication remains held for Roxy's direct approval.

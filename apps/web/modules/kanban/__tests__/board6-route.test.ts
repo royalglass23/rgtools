@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-const stores = vi.hoisted(() => ({ board6: vi.fn(), workOrders: vi.fn() }))
+const stores = vi.hoisted(() => ({ board6: vi.fn(), workOrders: vi.fn(), record: vi.fn() }))
 vi.mock('@/modules/loss-review/kanban-store', () => ({ publishBoard6Publication: stores.board6 }))
 vi.mock('../publication-store', () => ({ publishWorkOrders: stores.workOrders }))
+vi.mock('@/modules/system-health/events', () => ({ recordWorkflowEvent: stores.record }))
 import { POST } from '@/app/api/kanban/publish/route'
 import { board6Fixture } from './board6-fixture'
 import { publicationFixture } from './publication-fixture'
@@ -25,6 +26,7 @@ describe('shared authenticated publisher Board 6 dispatch', () => {
     expect(result.status).toBe(200)
     expect(await result.json()).toEqual({ outcome: 'published', publicationId: '41100000-0000-4000-8000-000000000001', duplicate: false })
     expect(stores.workOrders).not.toHaveBeenCalled()
+    expect(stores.record).not.toHaveBeenCalled()
   })
   it('preserves Work Orders version 1 behavior and does not dispatch it to Board 6 storage', async () => {
     expect((await POST(request(publicationFixture()))).status).toBe(200)

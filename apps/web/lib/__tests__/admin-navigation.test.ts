@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildDashboardNavigation } from '../admin-navigation'
 
+const systemHealthItem = { id: 'system-health', slug: 'admin/system-health', name: 'System Health', href: '/admin/system-health' }
+
 const moduleRow = (
   id: string,
   slug: string,
@@ -54,6 +56,7 @@ describe('buildDashboardNavigation', () => {
         name: 'Cost Calculator Price',
         href: '/admin/calculator-pricing',
       },
+      systemHealthItem,
     ])
     expect(nav.quoteTrackerItems).toEqual([
       { id: 'quote-movement-list', slug: 'quote-movement', name: 'Quote Movement', href: '/quote-movement' },
@@ -101,6 +104,14 @@ describe('buildDashboardNavigation', () => {
     expect(nav.adminItems).not.toContainEqual(expect.objectContaining({ slug: 'admin/job-progress' }))
   })
 
+  it('keeps System Health out of staff navigation even if a module row exists', () => {
+    const navigation = buildDashboardNavigation([
+      moduleRow('health', 'admin/system-health', 'System Health', 100),
+    ])
+    expect(navigation.adminItems).toEqual([])
+    expect(navigation.primaryModules).toEqual([])
+  })
+
   it('groups Quote Tracker and Clients with their staff-facing guide links', () => {
     const nav = buildDashboardNavigation([
       moduleRow('clients', 'clients', 'Clients', 2),
@@ -144,7 +155,7 @@ describe('buildDashboardNavigation', () => {
 
     expect(nav.primaryModules).toEqual([])
     expect(nav.workOrderItems).toEqual([])
-    expect(nav.adminItems).toEqual([])
+    expect(nav.adminItems).toEqual([systemHealthItem])
   })
 
   it('groups work order list and configuration under the Work Order menu when enabled', () => {
@@ -155,7 +166,7 @@ describe('buildDashboardNavigation', () => {
     ], { isAdmin: true, showWorkOrderNavigation: true })
 
     expect(nav.primaryModules).toEqual([])
-    expect(nav.adminItems).toEqual([])
+    expect(nav.adminItems).toEqual([systemHealthItem])
     expect(nav.workOrderItems).toEqual([
       { id: 'work-order-list', slug: 'work-orders', name: 'Lists', href: '/work-orders' },
       { id: 'work-order-configuration', slug: 'admin/work-orders', name: 'Configuration', href: '/admin/work-orders' },
@@ -198,6 +209,6 @@ describe('buildDashboardNavigation', () => {
       { id: 'clients-configuration', slug: 'clients/configuration', name: 'Configuration', href: '/clients/configuration' },
       { id: 'clients-guide', slug: 'clients/guide', name: 'Guide', href: '/clients/guide' },
     ])
-    expect(nav.adminItems).toEqual([])
+    expect(nav.adminItems).toEqual([systemHealthItem])
   })
 })

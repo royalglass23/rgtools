@@ -19,6 +19,7 @@ import {
 import { ViewerAnalyticsTable } from '@/modules/quote-tracker/ViewerAnalyticsTable'
 import { type EngagementData, type StatusTag } from '@/modules/quote-tracker/score'
 import { DismissibleNotice } from '@/modules/ui/DismissibleNotice'
+import { readMonitoredWebQuote } from '@/modules/quote-tracker/web-health'
 
 export default async function QuoteDetailPage({
   params,
@@ -30,7 +31,7 @@ export default async function QuoteDetailPage({
   await requireModule('quote-tracker')
   const { id } = await params
   const notices = await searchParams
-  const detail = await getQuoteDetail(id)
+  const detail = await readMonitoredWebQuote('detail-data', () => getQuoteDetail(id))
   if (!detail) notFound()
 
   const expired = isExpired(detail.quote.expiresAt)

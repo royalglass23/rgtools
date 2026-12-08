@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { getOpsConfig } from './config'
 import { OpsAuthError, issueOpsPreview, issueOpsSession, verifyOpsLaunch, verifyOpsPreview, verifyOpsSession } from './auth'
 import { consumeOpsLaunch, lookupOpsStaffName, resolveOpsActor, type OpsActor } from './store'
@@ -17,6 +17,7 @@ import { parseOverviewPaging } from '@/modules/quote-tracker/overview'
 import { parseTrackedIn } from '@/modules/quote-tracker/quote-period'
 import { parseQuoteListFilters } from '@/modules/quote-tracker/list-filters'
 import { quoteSearchParams } from './quote-navigation'
+import { recordWorkflowEvent } from '@/modules/system-health/events'
 
 const MAX_FORM_BYTES = 2 * 1024 * 1024
 const defaults = {
@@ -44,6 +45,7 @@ const defaults = {
   loss: (jobUuid: string) => readLossReviewCase(jobUuid),
   save: (input: SaveDecisionInput, actor: { id: string; name: string }) => saveLossReviewDecision(input, actor),
   render: renderOpsScreen,
+  recordWorkflow: recordWorkflowEvent,
   parse: parseOpsSubmission,
   now: () => new Date(),
 }
@@ -51,6 +53,9 @@ export type OpsDependencies = typeof defaults
 
 class RequestError extends Error {}
 class AccessError extends Error {}
+
+const quoteViews = { 'quote-tracker': 'overview', 'quote-list': 'list', 'quote-detail': 'detail' } as const
+type QuoteView = typeof quoteViews[keyof typeof quoteViews]
 
 async function boundedBody(request: Request, limit: number): Promise<string> {
   const length = request.headers.get('content-length')
@@ -136,24 +141,33 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
     async launch(request: Request): Promise<Response> {
       const config = deps.config()
       if (!config) return errorResponse(404, 'RGTools is not enabled.')
+      let launchRun: { runId: string; stage: 'launch-access' | 'launch-session' | 'launch-render' } | undefined
       try {
         const contentType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
         // ServiceM8 labels its compact JWT as form-urlencoded; never parse it as form fields.
         if (contentType && !['application/jwt', 'text/plain', 'application/json', 'application/x-www-form-urlencoded'].includes(contentType)) throw new RequestError('A signed ServiceM8 event is required.')
         const launch = deps.verifyLaunch(await boundedBody(request, 16384), config, deps.now())
+        if (!launch.jobUuid) launchRun = { runId: randomUUID(), stage: 'launch-access' }
         const actor = await deps.actor(launch.staffUuid)
         if (!actor) throw new AccessError()
         const navigation: OpsNavigation = launch.jobUuid ? { view: 'loss-detail', jobUuid: launch.jobUuid } : { view: 'home' }
         const canTrackQuotes = await deps.canTrackQuotes(actor.id)
         requireView(actor, navigation.view, canTrackQuotes)
+        if (launchRun) launchRun.stage = 'launch-session'
         if (!await deps.consume(launch.replayId, actor)) return errorResponse(409, 'Open RGTools again from ServiceM8. This launch was already used.')
         const session = deps.issueSession({ accountUuid: launch.accountUuid, staffUuid: launch.staffUuid, userId: actor.id }, config, deps.now())
         const context = renderContext(session, actor, config.baseUrl, Math.floor(deps.now().getTime() / 1000) + 600, canTrackQuotes, navigation)
         const screen = await navigationScreen(navigation)
-        return Response.json({ eventResponse: deps.render(screen, context) }, { headers })
+        if (launchRun) launchRun.stage = 'launch-render'
+        const response = Response.json({ eventResponse: deps.render(screen, context) }, { headers })
+        if (launchRun) await deps.recordWorkflow({
+          ...launchRun, workflow: 'quote-tracker-servicem8', outcome: 'succeeded',
+        })
+        return response
       } catch (error) {
         if (error instanceof RequestError) return errorResponse(400, error.message)
         if (error instanceof AccessError || error instanceof OpsAuthError) return errorResponse(403, 'Open RGTools from an authorised ServiceM8 account and staff login.')
+        if (launchRun) await deps.recordWorkflow({ ...launchRun, workflow: 'quote-tracker-servicem8', outcome: 'failed' })
         return errorResponse(503, 'The dashboard could not load. No source data was changed.')
       }
     },
@@ -163,15 +177,19 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
       let context: OpsRenderContext | undefined
       let input: SaveDecisionInput | undefined
       let returnTo: OpsLossNavigation | undefined
+      let quoteRun: { runId: string; view: QuoteView; step: 'access' | 'data' | 'render' } | undefined
       try {
         if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') throw new RequestError('An RGTools form is required.')
         const form = new FormData()
         for (const [key, value] of new URLSearchParams(await boundedBody(request, MAX_FORM_BYTES))) form.append(key, value)
         const submission = deps.parse(form)
         const session = deps.verifySession(submission.session, config, deps.now())
+        const command = submission.command
+        if (command.kind === 'navigate' && Object.hasOwn(quoteViews, command.navigation.view)) {
+          quoteRun = { runId: randomUUID(), view: quoteViews[command.navigation.view as keyof typeof quoteViews], step: 'access' }
+        }
         const actor = await deps.actor(session.staffUuid)
         if (!actor || actor.id !== session.userId) throw new AccessError()
-        const command = submission.command
         const view = command.kind === 'navigate' ? command.navigation.view : command.kind === 'version' ? command.view
           : command.kind === 'refresh-work-orders' ? 'work-orders' : 'loss-detail'
         const canTrackQuotes = await deps.canTrackQuotes(actor.id)
@@ -179,7 +197,16 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         context = renderContext(submission.session, actor, config.baseUrl, session.expiresAt, canTrackQuotes)
         if (command.kind === 'version') return Response.json({ version: await (command.view === 'work-orders' ? deps.workOrdersVersion() : deps.lossVersion()) }, { headers })
         if (command.kind === 'refresh-work-orders') return Response.json(await deps.refresh(), { headers })
-        if (command.kind === 'navigate') return htmlResponse(deps.render(await navigationScreen(command.navigation), context), config.baseUrl, context.scriptNonce)
+        if (command.kind === 'navigate') {
+          if (quoteRun) quoteRun.step = 'data'
+          const screen = await navigationScreen(command.navigation)
+          if (quoteRun) quoteRun.step = 'render'
+          const response = htmlResponse(deps.render(screen, context), config.baseUrl, context.scriptNonce)
+          if (quoteRun && screen.view !== 'error') await deps.recordWorkflow({
+            workflow: 'quote-tracker-servicem8', stage: `${quoteRun.view}-render`, outcome: 'succeeded', runId: quoteRun.runId,
+          })
+          return response
+        }
         returnTo = submission.returnTo
         input = command.kind === 'save'
           ? deps.verifyPreview(command.previewToken, session, config, deps.now())
@@ -200,6 +227,9 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row: updated, returnTo, publicationVersion, notice: `Decision saved. Revision ${saved.decision.revision}.` }), context), config.baseUrl, context.scriptNonce)
       } catch (error) {
         if (error instanceof RequestError) return errorResponse(400, error.message)
+        if (quoteRun && !(error instanceof AccessError) && !(error instanceof OpsAuthError)) await deps.recordWorkflow({
+          workflow: 'quote-tracker-servicem8', stage: `${quoteRun.view}-${quoteRun.step}`, outcome: 'failed', runId: quoteRun.runId,
+        })
         if (!context || error instanceof AccessError || error instanceof OpsAuthError) return errorResponse(403, 'Open RGTools again from your authorised ServiceM8 login.')
         if (input && error instanceof LossReviewError) {
           const row = await deps.loss(input.jobUuid).catch(() => null)

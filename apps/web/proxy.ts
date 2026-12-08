@@ -7,6 +7,7 @@ export const proxy = auth((req) => {
   if (
     req.nextUrl.pathname === '/api/lead-intake/calculator-submit' ||
     req.nextUrl.pathname === '/api/pricing' ||
+    req.nextUrl.pathname === '/api/system-health/ready' ||
     req.nextUrl.pathname === '/api/servicem8/attachment' ||
     req.nextUrl.pathname === '/api/servicem8/job'
     || req.nextUrl.pathname === '/knowledge-response'
@@ -22,5 +23,5 @@ export const proxy = auth((req) => {
 })
 
 export const config = {
-  matcher: ['/((?!login|knowledge-response(?:/|$)|api/ops-dashboard/(?:manifest|events|view|oauth/callback)$|api/auth|api/lead-intake/calculator-submit|api/pricing|api/servicem8/attachment|api/servicem8/job|q/|_next/static|_next/image|favicon-royalglass[.]png$|favicon.ico).*)'],
+  matcher: ['/((?!login|knowledge-response(?:/|$)|api/system-health/ready$|api/ops-dashboard/(?:manifest|events|view|oauth/callback)$|api/auth|api/lead-intake/calculator-submit|api/pricing|api/servicem8/attachment|api/servicem8/job|q/|_next/static|_next/image|favicon-royalglass[.]png$|favicon.ico).*)'],
 }

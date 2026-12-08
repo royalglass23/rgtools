@@ -32,6 +32,7 @@ function fixture(overrides: Partial<OpsDependencies> = {}) {
     workOrdersVersion: vi.fn(async () => 'work-version'), lossVersion: vi.fn(async () => 'loss-version'),
     history: vi.fn(async () => ({ events: [], hasNext: false })), changes: vi.fn(async () => null),
     refresh: vi.fn(async () => ({ ok: true as const, requestId: 'fictional-refresh' })),
+    recordWorkflow: vi.fn<OpsDependencies['recordWorkflow']>(async () => undefined),
     loss: vi.fn(async () => row), save: vi.fn(async () => ({ decision: { revision: 1 } })),
     render: vi.fn((screen: OpsScreen) => `<main>${screen.view}</main>`),
     now: () => new Date('2026-12-01T21:00:00.000Z'), ...overrides,
@@ -51,6 +52,7 @@ describe('current Quote Tracker access on native reads', () => {
     expect(deps.quoteOverview).not.toHaveBeenCalled()
     expect(deps.quoteList).not.toHaveBeenCalled()
     expect(deps.quoteDetail).not.toHaveBeenCalled()
+    expect(deps.recordWorkflow).not.toHaveBeenCalled()
   })
   it.each(['admin', 'staff'] as const)('uses current module permission for %s and rechecks after revocation', async role => {
     const canTrackQuotes = vi.fn().mockResolvedValue(true)
@@ -82,6 +84,32 @@ describe('current Quote Tracker access on native reads', () => {
     expect((await changed.handlers.view(formRequest({ session: 'session-token', command: 'navigate', view: 'quote-tracker' }))).status).toBe(403)
     expect(changed.deps.quoteOverview).not.toHaveBeenCalled()
   })
+  it('reports data and render faults on the embedded overview, then records recovery', async () => {
+    const quoteOverview = vi.fn().mockRejectedValueOnce(new Error('private datasource details')).mockResolvedValue({ marker: 'fictional-overview' })
+    const render = vi.fn<OpsDependencies['render']>((screen) => `<main>${screen.view}</main>`)
+    const recordWorkflow = vi.fn<OpsDependencies['recordWorkflow']>(async () => undefined)
+    const { handlers } = fixture({ canTrackQuotes: async () => true, quoteOverview, render, recordWorkflow })
+    const overviewRequest = () => formRequest({ session: 'session-token', command: 'navigate', view: 'quote-tracker' })
+    const failure = await handlers.view(overviewRequest())
+    expect(failure.status).toBe(503)
+    expect(await failure.text()).not.toContain('private')
+    render.mockImplementationOnce(() => { throw new Error('private render details') })
+    expect((await handlers.view(overviewRequest())).status).toBe(503)
+    expect((await handlers.view(overviewRequest())).status).toBe(200)
+
+    expect(recordWorkflow.mock.calls).toEqual([
+      [{ workflow: 'quote-tracker-servicem8', stage: 'overview-data', outcome: 'failed', runId: expect.any(String) }],
+      [{ workflow: 'quote-tracker-servicem8', stage: 'overview-render', outcome: 'failed', runId: expect.any(String) }],
+      [{ workflow: 'quote-tracker-servicem8', stage: 'overview-render', outcome: 'succeeded', runId: expect.any(String) }],
+    ])
+    expect(new Set(recordWorkflow.mock.calls.map(([event]) => event.runId)).size).toBe(3)
+  })
+  it('keeps a missing detail from reporting an outage or a recovery', async () => {
+    const { deps, handlers } = fixture({ canTrackQuotes: async () => true, quoteDetail: async () => null })
+    const response = await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view: 'quote-detail', quoteId: actor.id }))
+    expect(await response.text()).toBe('<main>error</main>')
+    expect(deps.recordWorkflow).not.toHaveBeenCalled()
+  })
 })
 
 function signedNativeEvent(patch: Record<string, unknown> = {}, secret = config.appSecret): string {
@@ -92,6 +120,21 @@ function signedNativeEvent(patch: Record<string, unknown> = {}, secret = config.
 }
 
 describe('native callback transport', () => {
+  it('reports a verified native Home launch failure and recovery independently of quote views', async () => {
+    const consume = vi.fn().mockRejectedValueOnce(new Error('private session store failure')).mockResolvedValueOnce(true)
+    const recordWorkflow = vi.fn<OpsDependencies['recordWorkflow']>(async () => undefined)
+    const { handlers } = fixture({ verifyLaunch: verifyOpsLaunch, consume, recordWorkflow })
+    const failure = await handlers.launch(launchRequest(signedNativeEvent()))
+    expect(failure.status).toBe(503)
+    expect(await failure.text()).not.toContain('private')
+    expect((await handlers.launch(launchRequest(signedNativeEvent({}, 'invalid')))).status).toBe(403)
+    expect((await handlers.launch(launchRequest(signedNativeEvent({ jti: 'fictional-recovery' })))).status).toBe(200)
+    expect(recordWorkflow.mock.calls).toEqual([
+      [{ workflow: 'quote-tracker-servicem8', stage: 'launch-session', outcome: 'failed', runId: expect.any(String) }],
+      [{ workflow: 'quote-tracker-servicem8', stage: 'launch-render', outcome: 'succeeded', runId: expect.any(String) }],
+    ])
+  })
+
   it.each(['application/x-www-form-urlencoded', 'application/x-www-form-urlencoded; charset=UTF-8'])('verifies the unchanged compact JWT under %s', async contentType => {
     const verifyLaunch = vi.fn(verifyOpsLaunch)
     const { deps, handlers } = fixture({ verifyLaunch })
