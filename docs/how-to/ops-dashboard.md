@@ -7,9 +7,10 @@ After activation, open **ServiceM8 → Add-ons → RGTools**. The shared home li
 - **Quote Tracker** — tracked quote metrics, engagement, filtered lists and quote details.
 
 Production deployment, OAuth and all three native dashboards were verified on 3 December 2026
-in the linked administrator session. Existing linked staff and
-administrators can use Work Orders. Loss Review initially requires administrator
-access, including Roxy's authorised user. Your ServiceM8 user identifies you automatically;
+in the linked administrator session. In the ServiceM8 add-on, linked Staff and
+administrators can use Work Orders and open Loss Review to read and save decisions.
+On the standalone RGTools website, Loss Review requires administrator access.
+Your ServiceM8 user identifies you automatically;
 there is no second RGTools staff sign-in. An administrator must link your existing user
 before first access; the add-on does not create users or grant access automatically.
 

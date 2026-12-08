@@ -97,12 +97,12 @@ function htmlResponse(html: string, origin: string, scriptNonce: string, status 
 export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
   const deps = { ...defaults, ...overrides }
   function requireView(actor: OpsActor, view: OpsNavigation['view'], canTrackQuotes: boolean) {
-    if (!['admin', 'staff'].includes(actor.role) || (view === 'loss-review' || view === 'loss-detail') && actor.role !== 'admin') throw new AccessError()
+    if (!['admin', 'staff'].includes(actor.role)) throw new AccessError()
     if (['quote-tracker', 'quote-list', 'quote-detail'].includes(view) && !canTrackQuotes) throw new AccessError()
   }
   function renderContext(session: string, actor: OpsActor, origin: string, expiresAt: number, canTrackQuotes: boolean, launchNavigation?: OpsNavigation): OpsRenderContext {
     return { session, actionUrl: `${origin}/api/ops-dashboard/view`, reviewerName: actor.name,
-      canReviewLosses: actor.role === 'admin', canTrackQuotes, scriptNonce: randomBytes(24).toString('base64url'), sessionExpiresAt: expiresAt,
+      canReviewLosses: true, canTrackQuotes, scriptNonce: randomBytes(24).toString('base64url'), sessionExpiresAt: expiresAt,
       ...(launchNavigation ? { launchNavigation } : {}) }
   }
   async function lossQueue(navigation: OpsNavigation, editor?: OpsLossDetail): Promise<OpsScreen> {
