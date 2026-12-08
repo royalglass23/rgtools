@@ -5,8 +5,18 @@ import { redirect } from 'next/navigation'
 import { requireSystemHealthAdmin } from './access'
 import { readIssueDetails, recordIssue, resolveIssue } from './issues'
 import { isRunId } from './workflows'
+import { dependencyChecksAvailable, runDependencyChecks } from './dependency-checks'
 
 const path = '/admin/system-health'
+
+export async function checkHealthDependencies() {
+  await requireSystemHealthAdmin()
+  if (!dependencyChecksAvailable()) redirect(path)
+
+  const runId = await runDependencyChecks()
+  revalidatePath(path)
+  redirect(`${path}?run=${runId}#workflow-timeline`)
+}
 
 export async function recordHealthIssue(form: FormData) {
   const admin = await requireSystemHealthAdmin()

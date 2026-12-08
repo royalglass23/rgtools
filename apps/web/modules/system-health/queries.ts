@@ -4,6 +4,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { PUBLICATION_ENTITY } from '@/modules/kanban/publication'
 import { getOpsConfig } from '@/modules/ops-dashboard/config'
 import { buildTimeline, describeHealth, readEvent, type HealthEvent } from './health'
+import { DEPENDENCY_CHECK_SOURCES, PUBLIC_CHECK_SOURCES, quoteStorageUsesR2 } from './dependency-checks'
 import { operations, type Workflow } from './workflows'
 
 const workflowFields = {
@@ -88,11 +89,21 @@ export async function getSystemHealth(filters: { workflow?: Workflow; runId?: st
       const publication = operation.workflow === 'work-orders-publication'
       const latestEvent = latest.get(operation.source) ?? undefined
       const success = lastSuccess.get(operation.source)
+      const inactiveR2 = operation.source === 'system-health.cloudflare.storage' && !quoteStorageUsesR2()
+      const dependencyOptions = {
+        now,
+        reachableOnly: PUBLIC_CHECK_SOURCES.has(operation.source),
+        staleAfterMs: 24 * 60 * 60 * 1_000,
+        staleDetail: 'The last successful check is more than 24 hours old.',
+      }
       return {
         ...operation,
         latestRun: latestEvent?.runId,
+        lastChecked: latestEvent?.time,
         lastSuccess: success,
-        ...describeHealth(latestEvent, success, publication ? publicationOptions : { now }),
+        ...(inactiveR2
+          ? { status: 'Unknown' as const, detail: 'R2 is not selected for RGTools quote storage.' }
+          : describeHealth(latestEvent, success, publication ? publicationOptions : DEPENDENCY_CHECK_SOURCES.has(operation.source) ? dependencyOptions : { now })),
       }
     }),
     timeline: buildTimeline(recentRows.map(readEvent).filter((event): event is HealthEvent => event !== null)),

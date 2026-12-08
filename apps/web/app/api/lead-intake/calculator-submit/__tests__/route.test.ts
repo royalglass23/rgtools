@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { buildTimeline, describeHealth, readEvent } from '@/modules/system-health/health'
+import { eventStage } from '@/modules/system-health/workflows'
 
 // `after()` only has a request scope when invoked by the Next runtime; in this
 // direct-call unit test we stub it to run the scheduled callback immediately.
+const afterMock = vi.hoisted(() => vi.fn((callback: () => void) => { callback() }))
+
 vi.mock('next/server', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next/server')>()
-  return { ...actual, after: (callback: () => void) => { callback() } }
+  return { ...actual, after: afterMock }
 })
 
 const submitLeadIntakeForUserMock = vi.hoisted(() => vi.fn())
@@ -16,6 +20,7 @@ const syncLeadToServiceM8Mock = vi.hoisted(() => vi.fn())
 const saveLeadSubmitFailureMock = vi.hoisted(() => vi.fn())
 const findCalculatorLeadBySubmissionRefMock = vi.hoisted(() => vi.fn())
 const hasCompletedCustomerEstimateEmailMock = vi.hoisted(() => vi.fn())
+const recordWorkflowEventMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/modules/lead-intake/actions', () => ({
   submitLeadIntakeForUser: submitLeadIntakeForUserMock,
@@ -44,6 +49,10 @@ vi.mock('@/modules/lead-intake/calculator/submit-failures', () => ({
 vi.mock('@/modules/lead-intake/calculator/idempotency', () => ({
   findCalculatorLeadBySubmissionRef: findCalculatorLeadBySubmissionRefMock,
   hasCompletedCustomerEstimateEmail: hasCompletedCustomerEstimateEmailMock,
+}))
+
+vi.mock('@/modules/system-health/events', () => ({
+  recordWorkflowEvent: recordWorkflowEventMock,
 }))
 
 import { OPTIONS, POST } from '../route'
@@ -301,6 +310,7 @@ describe('POST /api/lead-intake/calculator-submit', () => {
     expect(response.status).toBe(429)
     expect(response.headers.get('retry-after')).toBe('3600')
     expect(submitLeadIntakeForUserMock).not.toHaveBeenCalled()
+    expect(recordWorkflowEventMock).not.toHaveBeenCalled()
   })
 
   it('dead-letters valid prospect payloads when the Neon save path fails', async () => {
@@ -318,6 +328,93 @@ describe('POST /api/lead-intake/calculator-submit', () => {
       payload: validPayload,
       submissionRef: 'rgcalc_test_ref123',
     }))
+    expect(recordWorkflowEventMock).not.toHaveBeenCalled()
+  })
+
+  it('records a lead save, failed handoff and successful retry as separate stages', async () => {
+    syncLeadToServiceM8Mock.mockResolvedValueOnce({
+      ok: false, error: 'Fixture SMTP failed for private@example.test',
+    })
+
+    expect((await POST(serverRequest())).status).toBe(200)
+    await vi.waitFor(() => {
+      expect(recordWorkflowEventMock).toHaveBeenCalledWith(expect.objectContaining({
+        workflow: 'cost-calculator', stage: 'servicem8-handoff', outcome: 'failed',
+      }))
+    })
+    const initial = recordWorkflowEventMock.mock.calls.map(([event]) => event)
+    const failed = initial.find((event) => event.stage === 'servicem8-handoff')
+    expect(failed).toEqual({
+      workflow: 'cost-calculator', stage: 'servicem8-handoff', outcome: 'failed',
+      runId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+    })
+    expect(initial).toContainEqual({
+      workflow: 'cost-calculator', stage: 'lead-save', outcome: 'succeeded', runId: failed.runId,
+    })
+    expect(initial).toContainEqual({
+      workflow: 'cost-calculator', stage: 'estimate-email', outcome: 'succeeded', runId: failed.runId,
+    })
+
+    findCalculatorLeadBySubmissionRefMock.mockResolvedValueOnce({ leadId: 'lead-uuid' })
+    hasCompletedCustomerEstimateEmailMock.mockResolvedValueOnce(true)
+    expect((await POST(serverRequest())).status).toBe(200)
+    await vi.waitFor(() => {
+      expect(recordWorkflowEventMock).toHaveBeenCalledWith({
+        workflow: 'cost-calculator', stage: 'servicem8-handoff', outcome: 'succeeded',
+        runId: expect.not.stringMatching(failed.runId),
+      })
+    })
+    expect(submitLeadIntakeForUserMock).toHaveBeenCalledTimes(1)
+    expect(sendCustomerEstimateEmailMock).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(recordWorkflowEventMock.mock.calls)).not.toContain('private@example.test')
+
+    const attempts = recordWorkflowEventMock.mock.calls.map(([event], index) => {
+      const stage = eventStage(event.workflow, event.stage, event.outcome)
+      expect(stage).not.toBeNull()
+      return readEvent({
+        id: String(index),
+        source: stage!.source,
+        stage: event.stage,
+        level: event.outcome === 'failed' ? 'error' : 'info',
+        requestId: event.runId,
+        createdAt: new Date(Date.UTC(2026, 11, 9, 0, 0, index)),
+      })!
+    })
+    const timeline = buildTimeline(attempts.toReversed())
+    const handoffs = timeline.filter(({ operation }) => operation === 'ServiceM8 handoff')
+    expect(handoffs).toEqual([
+      expect.objectContaining({ status: 'Recovered', stage: expect.stringContaining('ServiceM8'), time: attempts.at(-1)!.time }),
+      expect.objectContaining({ status: 'Failed', stage: expect.stringContaining('ServiceM8'), runId: failed.runId }),
+    ])
+    for (const operation of ['Enquiry save', 'Estimate email']) {
+      const accepted = timeline.find((event) => event.operation === operation)!
+      expect(describeHealth(accepted, accepted.time, { now: handoffs[0].time }).status).toBe('Healthy')
+    }
+  })
+
+  it('records missing email configuration as failed and leaves a no-op handoff unobserved', async () => {
+    sendCustomerEstimateEmailMock.mockResolvedValueOnce({ ok: true, skipped: true, reason: 'resend-not-configured' })
+    syncLeadToServiceM8Mock.mockResolvedValueOnce({ ok: true, leadId: 'lead-uuid', reference: 'inbox:lead-uuid:unchanged' })
+
+    expect((await POST(serverRequest())).status).toBe(200)
+    await vi.waitFor(() => {
+      expect(recordWorkflowEventMock).toHaveBeenCalledWith(expect.objectContaining({
+        workflow: 'cost-calculator', stage: 'email-config', outcome: 'failed',
+      }))
+    })
+    expect(recordWorkflowEventMock).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'servicem8-handoff' }))
+  })
+
+  it('locates a failure to schedule the two deliveries after an accepted save', async () => {
+    afterMock.mockImplementationOnce(() => { throw new Error('fixture after() unavailable') })
+
+    expect((await POST(serverRequest())).status).toBe(200)
+    const stages = recordWorkflowEventMock.mock.calls.map(([{ stage, outcome }]) => [stage, outcome])
+    expect(stages).toEqual([
+      ['lead-save', 'succeeded'], ['servicem8-schedule', 'failed'], ['email-schedule', 'failed'],
+    ])
+    expect(sendCustomerEstimateEmailMock).not.toHaveBeenCalled()
+    expect(syncLeadToServiceM8Mock).not.toHaveBeenCalled()
   })
 
   it('accepts a provisional phone collision into contact review and still schedules email and ServiceM8', async () => {
@@ -410,9 +507,24 @@ describe('POST /api/lead-intake/calculator-submit', () => {
       expect(messages).toContain('unexpected_save_failure')
       expect(messages).toContain('"errorType":"TypeError"')
       expect(messages).not.toContain('private contact values')
+      expect(recordWorkflowEventMock).toHaveBeenCalledExactlyOnceWith({
+        workflow: 'cost-calculator', stage: 'lead-save', outcome: 'failed', runId: expect.any(String),
+      })
     } finally {
       log.mockRestore()
     }
+  })
+
+  it('pinpoints a failure reading an existing submission before saving or sending', async () => {
+    findCalculatorLeadBySubmissionRefMock.mockRejectedValueOnce(new Error('fixture database unavailable'))
+
+    expect((await POST(serverRequest())).status).toBe(500)
+    expect(recordWorkflowEventMock).toHaveBeenCalledExactlyOnceWith({
+      workflow: 'cost-calculator', stage: 'lead-lookup', outcome: 'failed', runId: expect.any(String),
+    })
+    expect(submitLeadIntakeForUserMock).not.toHaveBeenCalled()
+    expect(sendCustomerEstimateEmailMock).not.toHaveBeenCalled()
+    expect(syncLeadToServiceM8Mock).not.toHaveBeenCalled()
   })
 
   it('creates a stable fallback submission reference for older calculator payloads', async () => {

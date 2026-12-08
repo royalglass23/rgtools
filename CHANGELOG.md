@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add RG-418 Cost Calculator stage and delivery evidence and read-only Cloudflare and Neon checks to System Health.
+
 - Add RG-417 System Health to Admin. Track Work Orders publication and the RGTools and ServiceM8 Quote Tracker paths separately, with a failure and recovery timeline, manual issues, and a token-protected readiness endpoint.
 
 - Prepare RG-415's native dashboard presentation repair: aligned Loss Review source cells and compact provenance, accessible material previews, and the existing RGTools visual hierarchy for Quote Tracker. Local candidate; native visual acceptance and release remain pending.

@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/db', () => ({ db: {} }))
 import { createOpsHandlers, type OpsDependencies } from '../controller'
-import { verifyOpsLaunch } from '../auth'
+import { issueOpsSession, verifyOpsLaunch, verifyOpsSession } from '../auth'
 import { renderOpsScreen } from '../html'
 import { reviewFixture, unknownValues } from '@/modules/loss-review/__tests__/ui-fixtures'
 import { LossReviewError, type SaveDecisionInput } from '@/modules/loss-review/domain'
@@ -198,17 +198,17 @@ describe('native callback transport', () => {
 })
 
 describe('Ops Dashboard staff and domain boundary', () => {
-  it('admits mapped staff to home and Work Orders without granting Loss Review access', async () => {
+  it('shows Loss Review alongside Work Orders on the mapped Staff home', async () => {
     const staff: OpsActor = { ...actor, role: 'staff' }
     const { deps, handlers } = fixture({ actor: async () => staff })
     expect((await handlers.launch(launchRequest())).status).toBe(200)
-    expect(deps.render).toHaveBeenCalledWith({ view: 'home' }, expect.objectContaining({ canReviewLosses: false }))
+    expect(deps.render).toHaveBeenCalledWith({ view: 'home' }, expect.objectContaining({ canReviewLosses: true }))
     const response = await handlers.view(formRequest({ session: 'session-token', command: 'navigate', view: 'work-orders' }))
     expect(response.status).toBe(200)
     expect(deps.latestWorkOrders).toHaveBeenCalledOnce()
   })
-  it('denies every Loss Review command for mapped staff before reading cases or verifying previews', async () => {
-    const staff: OpsActor = { ...actor, role: 'staff' }
+  it('denies every Loss Review command when the staff link no longer matches the session', async () => {
+    const staff: OpsActor = { ...actor, id: row.jobUuid, role: 'staff' }
     const { deps, handlers } = fixture({ actor: async () => staff })
     const previewFields: Record<string, string> = {
       command: 'preview', jobUuid: input.jobUuid, expectedRevision: String(input.expectedRevision), expectedSnapshotId: input.expectedSnapshotId,
@@ -227,9 +227,44 @@ describe('Ops Dashboard staff and domain boundary', () => {
     expect(deps.lossVersion).not.toHaveBeenCalled(); expect(deps.verifyPreview).not.toHaveBeenCalled()
     expect(deps.save).not.toHaveBeenCalled()
   })
-  it('denies a direct loss Job launch for staff before consuming the launch or reading the case', async () => {
-    const staff: OpsActor = { ...actor, role: 'staff' }
-    const { deps, handlers } = fixture({ actor: async () => staff,
+  it('lets linked Staff open and save a review, then denies their session after unlinking', async () => {
+    const staff = { ...actor, role: 'staff' as const }
+    let linked = true
+    const { deps, handlers } = fixture({
+      actor: async () => linked ? staff : null,
+      verifyLaunch: verifyOpsLaunch,
+      issueSession: issueOpsSession,
+      verifySession: verifyOpsSession,
+      render: renderOpsScreen,
+    })
+    const launch = await handlers.launch(launchRequest(signedNativeEvent()))
+    expect(launch.status).toBe(200)
+    const { eventResponse } = await launch.json()
+    expect(eventResponse).toContain('>Loss Review<')
+    const token = eventResponse.match(/name="session" value="([^"]+)"/)?.[1]
+    expect(token).toBeTruthy()
+    const send = (fields: Record<string, string>) => handlers.view(formRequest({ session: token!, ...fields }))
+    const queue = await send({ command: 'navigate', view: 'loss-review' })
+    expect(queue.status).toBe(200)
+    expect(await queue.text()).toContain(row.jobNumber)
+    expect((await send({ command: 'navigate', view: 'loss-detail', jobUuid: row.jobUuid })).status).toBe(200)
+    expect((await send({ command: 'version', view: 'loss-review' })).status).toBe(200)
+    const save = { command: 'save-review', jobUuid: input.jobUuid, expectedRevision: String(input.expectedRevision),
+      expectedSnapshotId: input.expectedSnapshotId, requestId: input.requestId, action: 'correct', outcome: 'Unknown', explanation: 'No reliable evidence.' }
+    const saved = await send(save)
+    expect(saved.status).toBe(200)
+    expect(await saved.text()).toContain('Decision saved. Revision 1.')
+    expect(deps.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ jobUuid: row.jobUuid }), { id: staff.id, name: staff.name })
+
+    expect((await send({ command: 'navigate', view: 'work-orders' })).status).toBe(200)
+    linked = false
+    expect((await send({ command: 'navigate', view: 'loss-review' })).status).toBe(403)
+    expect((await send({ command: 'version', view: 'loss-review' })).status).toBe(403)
+    expect((await send(save)).status).toBe(403)
+    expect(deps.save).toHaveBeenCalledOnce()
+  })
+  it('denies a direct Loss Review job launch for unmapped staff before reading the case', async () => {
+    const { deps, handlers } = fixture({ actor: async () => null,
       verifyLaunch: () => ({ accountUuid, staffUuid: actor.staffUuid, replayId: actor.id, expiresAt: session.expiresAt, jobUuid: row.jobUuid }) })
     expect((await handlers.launch(launchRequest())).status).toBe(403)
     expect(deps.consume).not.toHaveBeenCalled(); expect(deps.loss).not.toHaveBeenCalled()
@@ -333,10 +368,6 @@ describe('Ops Dashboard staff and domain boundary', () => {
     expect(deps.save).toHaveBeenCalledWith(expect.objectContaining({ action: 'correct', explanation: 'No reliable evidence.',
       values: expect.objectContaining({ outcome: 'Unknown', clientReason: 'Unknown' }) }), { id: actor.id, name: 'ServiceM8 Staff Member' })
     expect(deps.render).toHaveBeenCalledWith(expect.objectContaining({ notice: 'Decision saved. Revision 1.' }), expect.any(Object))
-    const staff = fixture({ actor: async () => ({ ...actor, role: 'staff' }) })
-    expect((await staff.handlers.view(formRequest(draft))).status).toBe(403)
-    expect(staff.deps.staffName).not.toHaveBeenCalled()
-    expect(staff.deps.save).not.toHaveBeenCalled()
   })
   it('labels the linked RGTools username if ServiceM8 cannot supply a name', async () => {
     const { deps, handlers } = fixture({ staffName: async () => null })

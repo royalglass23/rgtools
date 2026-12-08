@@ -34,15 +34,15 @@ export type HealthEvent = NonNullable<ReturnType<typeof readEvent>>
 export function describeHealth(
   latest: HealthEvent | undefined,
   lastSuccess: Date | undefined,
-  options: { paused?: boolean; staleAfterMs?: number; now: Date },
+  options: { paused?: boolean; staleAfterMs?: number; staleDetail?: string; reachableOnly?: boolean; now: Date },
 ) {
   if (options.paused) return { status: 'Paused', detail: 'Monitoring is marked paused.' } as const
   if (latest?.outcome === 'failed') return { status: 'Failing', detail: latest.stage } as const
   if (!lastSuccess) return { status: 'Unknown', detail: 'Waiting for the first observed run.' } as const
   if (options.staleAfterMs && options.now.getTime() - lastSuccess.getTime() > options.staleAfterMs) {
-    return { status: 'Stale', detail: 'The last successful publication exceeded the configured interval.' } as const
+    return { status: 'Stale', detail: options.staleDetail ?? 'The last successful publication exceeded the configured interval.' } as const
   }
-  return { status: 'Healthy', detail: latest?.stage ?? 'Last usable publication' } as const
+  return { status: options.reachableOnly ? 'Reachable' : 'Healthy', detail: latest?.stage ?? 'Last usable publication' } as const
 }
 
 // Input is newest first. Runs on other operations cannot clear this operation's failure.

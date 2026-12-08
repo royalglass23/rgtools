@@ -1,4 +1,44 @@
 export const WORKFLOWS = {
+  'cost-calculator': {
+    label: 'Cost Calculator',
+    operations: {
+      page: { label: 'Public calculator page', stages: { 'calculator-page': 'Read calculator page' }, success: 'calculator-page' },
+      pricing: { label: 'Published pricing', stages: { 'pricing-read': 'Read active pricing' }, success: 'pricing-read' },
+      lead: {
+        label: 'Enquiry save',
+        stages: { 'lead-map': 'Prepare enquiry', 'lead-lookup': 'Check existing enquiry', 'lead-save': 'Save enquiry' },
+        success: 'lead-save',
+      },
+      servicem8: {
+        label: 'ServiceM8 handoff',
+        stages: { 'servicem8-schedule': 'Schedule ServiceM8 delivery', 'servicem8-handoff': 'Deliver to ServiceM8' },
+        success: 'servicem8-handoff',
+      },
+      email: {
+        label: 'Estimate email',
+        stages: { 'email-schedule': 'Schedule estimate email', 'email-config': 'Check estimate email configuration', 'estimate-email': 'Submit estimate to email provider' },
+        success: 'estimate-email',
+      },
+    },
+  },
+  cloudflare: {
+    label: 'Cloudflare',
+    operations: {
+      viewer: { label: 'Quote viewer endpoint', stages: { 'viewer-http': 'Read quote viewer endpoint' }, success: 'viewer-http' },
+      tracker: { label: 'Quote tracker endpoint', stages: { 'tracker-http': 'Check tracker preflight' }, success: 'tracker-http' },
+      storage: {
+        label: 'R2 quote storage',
+        stages: { 'r2-config': 'Read R2 configuration', 'r2-access': 'Authorize R2 metadata read', 'r2-bucket': 'Read R2 bucket metadata' },
+        success: 'r2-bucket',
+      },
+    },
+  },
+  neon: {
+    label: 'Neon',
+    operations: {
+      database: { label: 'RGTools database connection', stages: { 'neon-query': 'Run a read-only database query' }, success: 'neon-query' },
+    },
+  },
   'work-orders-publication': {
     label: 'Work Orders',
     operations: {

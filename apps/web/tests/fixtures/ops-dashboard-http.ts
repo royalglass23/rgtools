@@ -123,16 +123,17 @@ async function main() {
     assert.equal((await launch('invalid.signature.token')).status, 403)
     const staffOpened = await launch(token(restrictedStaff)); assert.equal(staffOpened.status, 200)
     const staffHome = (await staffOpened.json() as { eventResponse: string }).eventResponse
-    assert.deepEqual([...document(staffHome).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders', 'Quote Tracker'])
+    assert.deepEqual([...document(staffHome).querySelectorAll('main button')].map(button => button.textContent), ['Work Orders', 'Loss Review', 'Quote Tracker'])
     const staffSession = findForm(staffHome, targetView('work-orders')).get('session')!
     const staffCommand = (values: Record<string, string>) => view(new URLSearchParams({ session: staffSession, ...values }))
     assert.equal((await staffCommand({ command: 'navigate', view: 'work-orders' })).status, 200)
-    const forbiddenCommands: Record<string, string>[] = [
+    const staffLossCommands: Record<string, string>[] = [
       { command: 'navigate', view: 'loss-review' }, { command: 'navigate', view: 'loss-detail', jobUuid },
-      { command: 'version', view: 'loss-review' }, { command: 'save', previewToken: 'forged-preview' },
+      { command: 'version', view: 'loss-review' },
     ]
-    for (const values of forbiddenCommands) assert.equal((await staffCommand(values)).status, 403)
-    assert.equal((await launch(token(restrictedStaff, randomUUID(), 0, 'ops_loss_review', jobUuid))).status, 403)
+    for (const values of staffLossCommands) assert.equal((await staffCommand(values)).status, 200)
+    assert.equal((await staffCommand({ command: 'save', previewToken: 'forged-preview' })).status, 403)
+    assert.equal((await launch(token(restrictedStaff, randomUUID(), 0, 'ops_loss_review', jobUuid))).status, 200)
     assert.equal((await launch(token(randomUUID()))).status, 403)
     assert.equal((await launch(token(linkedStaff, randomUUID(), 600))).status, 403)
     const signed = token(), opened = await launch(signed); assert.equal(opened.status, 200)
@@ -226,8 +227,6 @@ async function main() {
     save.set('evidenceBasis', 'Client-confirmed'); save.set('nextCheck', '2026-12-15')
     save.set('evidenceId', 'fictional-feed-note'); save.set('acknowledgedEvidence', 'on')
     assert.equal(save.get('returnQ'), number); assert.equal(save.get('returnReviewState'), 'Needs review')
-    const staffSave = new URLSearchParams(save); staffSave.set('session', staffSession)
-    assert.equal((await view(staffSave)).status, 403)
     assert.equal((await readLossReviewCase(jobUuid))?.decision, null)
     const saved = await view(save); assert.equal(saved.status, 200)
     const savedHtml = await saved.text()
@@ -272,7 +271,8 @@ async function main() {
     assert.deepEqual(deniedBuild.report, { lastGood: true })
     const lossVersion = await command({ command: 'version', view: 'loss-review' })
     assert.equal(lossVersion.status, 200); assert.equal((await lossVersion.json()).version, changed.publicationId)
-    const freshReview = await view(detailRequest)
+    const staffDetail = new URLSearchParams(detailRequest); staffDetail.set('session', staffSession)
+    const freshReview = await view(staffDetail)
     assert.equal(freshReview.status, 200)
     const unknown = findForm(await freshReview.text(), form => form.querySelector('input[name=action][value=correct]') !== null)
     unknown.set('outcome', 'Unknown'); unknown.set('explanation', 'The new evidence does not establish a reason.')
@@ -281,20 +281,23 @@ async function main() {
     assert.equal(unknownResult.status, 200); assert.match(await unknownResult.text(), /Decision saved\. Revision 2\./)
     const unknownCase = await readLossReviewCase(jobUuid)
     assert.equal(unknownCase?.decision?.values.outcome, 'Unknown')
+    assert.equal(unknownCase?.decision?.actorId, staffId)
+    assert.equal(unknownCase?.decision?.reviewerName, `RGTools user: ops-fictional-staff-${marker}`)
     assert.equal(unknownCase?.history.length, 2)
     assert.equal(JSON.stringify(unknownCase?.history[0]), originalDecision)
     await db.update(users).set({ role: 'staff' }).where(eq(users.id, adminId))
     assert.equal((await view(findForm(home, targetView('work-orders')))).status, 200)
-    assert.equal((await view(findForm(home, targetView('loss-review')))).status, 403)
-    assert.equal((await view(save)).status, 403)
+    assert.equal((await view(findForm(home, targetView('loss-review')))).status, 200)
     await db.update(users).set({ servicem8StaffUuid: null }).where(eq(users.id, staffId))
     assert.equal((await staffCommand({ command: 'navigate', view: 'work-orders' })).status, 403)
+    for (const values of staffLossCommands) assert.equal((await staffCommand(values)).status, 403)
+    assert.equal((await view(unknown)).status, 403)
     const result = { fictional: true, browserUsed: false, serviceM8Requests: 0, oneAddonThreeDashboards: true, verifiedStaffLaunch: true,
       readOnlyQuoteOverviewListDetail: true, currentQuoteModuleAndRoleMenuRevocation: true, redundantHomeLabelsRemoved: true, jobReviewShortcutRemoved: true,
-      roleAndReplayDenied: true, exactWorkOrdersAndBoard6Cells: true, directSave: true, unknownSavedFromOutcome: true, humanDecisionSavedOnce: true,
+      unlinkedAndReplayDenied: true, exactWorkOrdersAndBoard6Cells: true, directSave: true, unknownSavedFromOutcome: true, humanDecisionSavedOnce: true,
       updatedSourcePreservedDecision: true, inlineDecisionSaved: true, nextKanbanBuildAppliedExactRevision: true,
       nextPublicationPreservedDecisionAndFlaggedReReview: true, noCredentialsLoginRequiredForEmbeddedStaff: true, mixedCaseMenuAndJobEvents: true,
-      staffWorkOrdersAndLossIsolation: true, independentPageSizes: true, publicationHistory: true, acceptedVersionChecks: true,
+      staffWorkOrdersAndLossAccess: true, independentPageSizes: true, publicationHistory: true, acceptedVersionChecks: true,
       unconfiguredRefreshMadeNoExternalRequest: true, mappingRevocation: true, lossListContextRetained: true }
     writeFileSync(path.join(evidence, 'http-acceptance.json'), JSON.stringify(result, null, 2))
     console.log('RGTools HTTP acceptance PASS: direct Loss Review save, Unknown outcome, exact Board 6 revision preservation, retry and staff access checks.')

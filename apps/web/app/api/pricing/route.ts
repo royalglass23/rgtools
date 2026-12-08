@@ -1,16 +1,10 @@
-import { eq } from 'drizzle-orm'
-import { db } from '@/lib/db'
-import { pricingConfigVersions } from '@rgtools/db/schema-leads'
+import { readPublishedPricing } from '@/modules/lead-intake/calculator/published-pricing'
 
 export async function GET() {
   let activePricing: { config: unknown } | undefined
 
   try {
-    ;[activePricing] = await db
-      .select({ config: pricingConfigVersions.config })
-      .from(pricingConfigVersions)
-      .where(eq(pricingConfigVersions.isActive, true))
-      .limit(1)
+    activePricing = await readPublishedPricing()
   } catch {
     return new Response(null, { status: 503 })
   }
