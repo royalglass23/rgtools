@@ -20,6 +20,7 @@ const input: SaveDecisionInput = { jobUuid: row.jobUuid, expectedRevision: row.r
 function fixture(overrides: Partial<OpsDependencies> = {}) {
   const deps = {
     config: () => config, actor: vi.fn(async () => actor), consume: vi.fn(async () => true),
+    staffName: vi.fn(async () => actor.name),
     canTrackQuotes: vi.fn(async () => false),
     quoteOverview: vi.fn().mockResolvedValue({ marker: 'fictional-overview' }),
     quoteList: vi.fn().mockResolvedValue({ marker: 'fictional-list' }),
@@ -277,19 +278,28 @@ describe('Ops Dashboard staff and domain boundary', () => {
     expect(deps.save).toHaveBeenCalledWith(input, { id: actor.id, name: actor.name })
   })
   it('saves Unknown directly for a linked admin and reports the saved revision', async () => {
-    const { deps, handlers } = fixture()
+    const staffName = vi.fn(async () => 'ServiceM8 Staff Member')
+    const { deps, handlers } = fixture({ staffName })
     const draft = { session: 'session-token', command: 'save-review', jobUuid: input.jobUuid,
       expectedRevision: String(input.expectedRevision), expectedSnapshotId: input.expectedSnapshotId, requestId: input.requestId,
       action: 'correct', outcome: 'Unknown', explanation: 'No reliable evidence.' }
     expect((await handlers.view(formRequest(draft))).status).toBe(200)
     expect(deps.issuePreview).not.toHaveBeenCalled()
     expect(deps.verifyPreview).not.toHaveBeenCalled()
+    expect(staffName).toHaveBeenCalledWith(session.staffUuid)
     expect(deps.save).toHaveBeenCalledWith(expect.objectContaining({ action: 'correct', explanation: 'No reliable evidence.',
-      values: expect.objectContaining({ outcome: 'Unknown', clientReason: 'Unknown' }) }), { id: actor.id, name: actor.name })
+      values: expect.objectContaining({ outcome: 'Unknown', clientReason: 'Unknown' }) }), { id: actor.id, name: 'ServiceM8 Staff Member' })
     expect(deps.render).toHaveBeenCalledWith(expect.objectContaining({ notice: 'Decision saved. Revision 1.' }), expect.any(Object))
     const staff = fixture({ actor: async () => ({ ...actor, role: 'staff' }) })
     expect((await staff.handlers.view(formRequest(draft))).status).toBe(403)
+    expect(staff.deps.staffName).not.toHaveBeenCalled()
     expect(staff.deps.save).not.toHaveBeenCalled()
+  })
+  it('labels the linked RGTools username if ServiceM8 cannot supply a name', async () => {
+    const { deps, handlers } = fixture({ staffName: async () => null })
+    const response = await handlers.view(formRequest({ session: 'session-token', command: 'save', previewToken: 'bound-preview' }))
+    expect(response.status).toBe(200)
+    expect(deps.save).toHaveBeenCalledWith(input, { id: actor.id, name: `RGTools user: ${actor.name}` })
   })
   it('retains a stale review draft and does not report the rejected save as successful', async () => {
     const { deps, handlers } = fixture({ save: async () => { throw new LossReviewError('This review changed.', 'conflict') } })

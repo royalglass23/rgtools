@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { getOpsConfig } from './config'
 import { OpsAuthError, issueOpsPreview, issueOpsSession, verifyOpsLaunch, verifyOpsPreview, verifyOpsSession } from './auth'
-import { consumeOpsLaunch, resolveOpsActor, type OpsActor } from './store'
+import { consumeOpsLaunch, lookupOpsStaffName, resolveOpsActor, type OpsActor } from './store'
 import { parseOpsSubmission } from './forms'
 import { renderOpsScreen } from './html'
 import type { OpsLossDetail, OpsLossNavigation, OpsNavigation, OpsRenderContext, OpsScreen } from './contracts'
@@ -22,6 +22,7 @@ const MAX_FORM_BYTES = 2 * 1024 * 1024
 const defaults = {
   config: getOpsConfig,
   actor: resolveOpsActor,
+  staffName: lookupOpsStaffName,
   canTrackQuotes: (userId: string) => userCanAccessSlug(userId, 'quote-tracker'),
   quoteOverview: getTrackedQuoteOverview,
   quoteList: listQuotes,
@@ -186,13 +187,14 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         const row = await deps.loss(input.jobUuid)
         if (!row) return htmlResponse(deps.render({ view: 'error', title: 'Review unavailable', message: 'No saved loss review exists for this job.' }, context), config.baseUrl, context.scriptNonce, 404)
         const publicationVersion = await deps.lossVersion()
+        const reviewer = { id: actor.id, name: await deps.staffName(session.staffUuid) ?? `RGTools user: ${actor.name}` }
         if (command.kind === 'preview') {
-          const result = validateDecision(input, row, actor, deps.now())
+          const result = validateDecision(input, row, reviewer, deps.now())
           const token = deps.issuePreview(input, session, config, deps.now())
           return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row, returnTo, publicationVersion, preview: { input, ...result, token } }), context), config.baseUrl, context.scriptNonce)
         }
         // The domain transaction rechecks revision/snapshot and immutable request identity.
-        const saved = await deps.save(input, { id: actor.id, name: actor.name })
+        const saved = await deps.save(input, reviewer)
         const updated = await deps.loss(input.jobUuid)
         if (!updated) throw new Error('Saved review readback unavailable')
         return htmlResponse(deps.render(await reviewScreen({ view: 'loss-detail', row: updated, returnTo, publicationVersion, notice: `Decision saved. Revision ${saved.decision.revision}.` }), context), config.baseUrl, context.scriptNonce)

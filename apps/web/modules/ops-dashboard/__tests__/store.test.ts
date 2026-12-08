@@ -2,13 +2,22 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/db', () => ({ db: {} }))
-import { consumeOpsLaunch, resolveOpsActor } from '../store'
+import { consumeOpsLaunch, lookupOpsStaffName, resolveOpsActor } from '../store'
 
 const staffUuid = '22222222-2222-4222-8222-222222222222'
 const userId = '33333333-3333-4333-8333-333333333333'
 const replayId = '55555555-5555-4555-8555-555555555555'
 
 describe('existing staff authorization and one-use launches', () => {
+  it('uses only the matching ServiceM8 profile to construct the staff name', async () => {
+    const request = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ uuid: staffUuid, first: ' Alex ', last: ' Smith ' }) })
+    expect(await lookupOpsStaffName(staffUuid, request)).toBe('Alex Smith')
+    expect(request).toHaveBeenCalledWith(`/staff/${staffUuid}.json`, { redirect: 'error' })
+    request.mockResolvedValue({ ok: true, json: async () => ({ uuid: userId, first: 'Someone', last: 'Else' }) })
+    expect(await lookupOpsStaffName(staffUuid, request)).toBeNull()
+    request.mockRejectedValue(new Error('Unavailable'))
+    expect(await lookupOpsStaffName(staffUuid, request)).toBeNull()
+  })
   it('rechecks the current stored role on every lookup and never provisions a user', async () => {
     const rows: Array<Record<string, unknown>> = [{ id: userId, name: 'Fictional reviewer', staffUuid, role: 'admin' }]
     const limit = vi.fn(async () => rows)
