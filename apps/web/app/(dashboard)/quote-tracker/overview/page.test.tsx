@@ -1,13 +1,15 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { requireModule, getTrackedQuoteOverview } = vi.hoisted(() => ({
+const { requireModule, getTrackedQuoteOverview, recordWorkflowEvent } = vi.hoisted(() => ({
   requireModule: vi.fn(),
   getTrackedQuoteOverview: vi.fn(),
+  recordWorkflowEvent: vi.fn(),
 }))
 
 vi.mock('@/lib/guard', () => ({ requireModule }))
 vi.mock('@/modules/quote-tracker/overview-queries', () => ({ getTrackedQuoteOverview }))
+vi.mock('@/modules/system-health/events', () => ({ recordWorkflowEvent }))
 vi.mock('next/link', () => ({
   default: ({ children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props}>{children}</a>,
 }))
@@ -66,6 +68,7 @@ describe('TrackedQuoteOverviewPage', () => {
     await expect(page()).rejects.toThrow('denied')
     expect(requireModule).toHaveBeenCalledWith('quote-tracker')
     expect(getTrackedQuoteOverview).not.toHaveBeenCalled()
+    expect(recordWorkflowEvent).not.toHaveBeenCalled()
   })
 
   it('shows scoped clickable metrics, linked entries, and independent five-row pagination', async () => {

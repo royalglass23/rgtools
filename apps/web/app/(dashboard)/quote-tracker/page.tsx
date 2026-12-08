@@ -11,6 +11,7 @@ import {
 import { TrackQuoteButton } from "@/modules/quote-tracker/TrackQuoteButton";
 import { createTrackedQuoteAction } from "@/modules/quote-tracker/actions";
 import { PageHeader } from "@/components/precision-ui/PrecisionUI";
+import { readMonitoredWebQuote } from "@/modules/quote-tracker/web-health";
 
 export default async function QuoteTrackerPage({
   searchParams,
@@ -19,7 +20,7 @@ export default async function QuoteTrackerPage({
 }) {
   await requireModule("quote-tracker");
   const filters = parseQuoteListFilters(await searchParams);
-  const { rows, total, pageCount } = await listQuotes(filters);
+  const { rows, total, pageCount } = await readMonitoredWebQuote("list-data", () => listQuotes(filters));
 
   return (
     <div className="space-y-5">

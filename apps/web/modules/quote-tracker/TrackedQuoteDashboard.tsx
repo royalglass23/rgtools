@@ -8,6 +8,7 @@ import { formatCurrency, formatDuration } from '@/modules/quote-tracker/presenta
 import { parseTrackedIn, TRACKED_PERIODS, trackedPeriodLabel, trackedQuoteListHref, type TrackedPeriod } from '@/modules/quote-tracker/quote-period'
 import styles from '@/app/(dashboard)/quote-tracker/overview/overview.module.css'
 import { compactQuoteValue, QUOTE_PROGRESS_GROUPS, quoteProgressHref } from '@/modules/quote-tracker/quote-progress'
+import { readMonitoredWebQuote } from '@/modules/quote-tracker/web-health'
 
 const nzDateTime = new Intl.DateTimeFormat('en-NZ', {
   timeZone: 'Pacific/Auckland',
@@ -89,7 +90,7 @@ export default async function TrackedQuoteOverviewPage({ searchParams }: { searc
   const params = await searchParams
   const period = parseTrackedIn(params.trackedIn)
   const paging = parseOverviewPaging(params)
-  const overview = await getTrackedQuoteOverview(paging, period)
+  const overview = await readMonitoredWebQuote('overview-data', () => getTrackedQuoteOverview(paging, period))
   const currentPaging: OverviewPaging = {
     activity: { page: overview.activity.page, size: overview.activity.size },
     attention: { page: overview.attention.page, size: overview.attention.size },

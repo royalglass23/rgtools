@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-const mocks = vi.hoisted(() => ({ publish: vi.fn() }))
+const mocks = vi.hoisted(() => ({ publish: vi.fn(), record: vi.fn() }))
 vi.mock('../publication-store', () => ({ publishWorkOrders: mocks.publish }))
+vi.mock('@/modules/system-health/events', () => ({ recordWorkflowEvent: mocks.record }))
 import { POST } from '@/app/api/kanban/publish/route'
 import { publicationFixture } from './publication-fixture'
 const secret = 'fictional-publisher-secret-at-least-32-characters'
@@ -36,5 +37,27 @@ describe('authenticated direct publisher receiver', () => {
     expect((await POST(request(JSON.stringify(value)))).status).toBe(400)
     value.board = 'work-orders'; value.tables.jobs[0].cells[0] = '\u0000'
     expect((await POST(request(JSON.stringify(value)))).status).toBe(400); expect(mocks.publish).not.toHaveBeenCalled()
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith({
+      workflow: 'work-orders-publication', stage: 'validate', outcome: 'failed', runId: expect.any(String),
+    })
+  })
+  it('reports the failed stage, keeps replays silent, and records a usable retry on the same run', async () => {
+    const publication = publicationFixture()
+    const body = JSON.stringify(publication)
+    mocks.publish
+      .mockRejectedValueOnce(new Error('private connection credential'))
+      .mockResolvedValueOnce({ outcome: 'published', publicationId: publication.publicationId, duplicate: true })
+      .mockResolvedValueOnce({ outcome: 'stale', publicationId: publication.publicationId, duplicate: false })
+      .mockResolvedValueOnce({ outcome: 'no_change', publicationId: publication.publicationId, duplicate: false })
+
+    expect((await POST(request(body))).status).toBe(503)
+    expect((await POST(request(body))).status).toBe(200)
+    expect((await POST(request(body))).status).toBe(409)
+    expect((await POST(request(body))).status).toBe(200)
+    expect(mocks.record.mock.calls).toEqual([
+      [{ workflow: 'work-orders-publication', stage: 'store', outcome: 'failed', runId: publication.publicationId }],
+      [{ workflow: 'work-orders-publication', stage: 'accept', outcome: 'failed', runId: publication.publicationId }],
+      [{ workflow: 'work-orders-publication', stage: 'published', outcome: 'succeeded', runId: publication.publicationId }],
+    ])
   })
 })
