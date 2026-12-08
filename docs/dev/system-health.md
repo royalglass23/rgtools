@@ -1,6 +1,6 @@
 # System Health
 
-Open **Admin → System Health** in RGTools. The first rollout covers Kanban publication for Work Orders and Quote Tracker on the RGTools website and inside ServiceM8. Overview, list and detail each have independent status. The shared ServiceM8 add-on launch has its own row. Configuration problems can surface even before a signed launch arrives.
+Open **Admin → System Health** in RGTools. It covers Kanban publication for Work Orders, Quote Tracker on the RGTools website and inside ServiceM8, Cost Calculator, and the first Cloudflare and Neon checks. Quote Tracker overview, list and detail each have independent status. The shared ServiceM8 add-on launch has its own row. Configuration problems can surface even before a signed launch arrives.
 
 ## Finding a failure
 
@@ -10,6 +10,14 @@ Open **Admin → System Health** in RGTools. The first rollout covers Kanban pub
 4. Record a reported issue if staff experience a problem the timeline cannot explain. Use a short summary and optionally attach the run reference and Linear issue number. The issue stays open until an admin resolves it.
 
 The timeline groups consecutive occurrences of the same failed stage within the displayed 100 events. Work Orders success and recovery come from the publication acceptance audit record. A replay of an already accepted Work Orders publication does not create a new success. Major changes show allowlisted configuration audit events and the serving Git commit when available.
+
+## Cost Calculator and connected services
+
+In production, an admin can select **Check dependencies**. The results record one run reference with separate status for the calculator page, published pricing, Cloudflare quote viewer and tracking preflight, R2 bucket metadata, and a Neon read-only query. The checks run on demand. Successful checks become stale after 24 hours. Cloudflare endpoint reachability leaves scheduled worker execution, Turnstile and actual tracking writes unverified. R2 uses the RGTools quote storage configuration. A metadata permission failure appears separately from a bucket read failure.
+
+Actual calculator enquiries produce separate timeline evidence for lead save, ServiceM8 inbox handoff and the email provider accepting a message. Inbox processing, actual email receipt and in-browser calculation require separate evidence. The **Check dependencies** action does not submit enquiries or invoke delivery. For a test that exercises failure and retry, use fictional data and mocked ServiceM8 and email adapters.
+
+The in-app dashboard needs its database to read and persist evidence. During a database outage, the existing readiness endpoint can report the failure to a configured external monitor. Production monitor setup is independent of this rollout.
 
 ## Monitoring settings
 

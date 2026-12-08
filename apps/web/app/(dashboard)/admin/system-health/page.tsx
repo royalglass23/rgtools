@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import { DataPanel, FeedbackState, PageHeader, PrecisionButton, StatusBadge, TableShell, precisionControlClassName } from '@/components/precision-ui/PrecisionUI'
 import { requireSystemHealthAdmin } from '@/modules/system-health/access'
-import { recordHealthIssue, resolveHealthIssue } from '@/modules/system-health/actions'
+import { checkHealthDependencies, recordHealthIssue, resolveHealthIssue } from '@/modules/system-health/actions'
+import { dependencyChecksAvailable } from '@/modules/system-health/dependency-checks'
 import { readIssues } from '@/modules/system-health/issues'
 import { getSystemHealth } from '@/modules/system-health/queries'
 import { isRunId, isWorkflow, WORKFLOWS } from '@/modules/system-health/workflows'
@@ -17,6 +18,44 @@ function Time({ value }: { value?: Date }) {
   return value ? <time dateTime={value.toISOString()}>{timeFormat.format(value)}</time> : '—'
 }
 
+type HealthCheck = Awaited<ReturnType<typeof getSystemHealth>>['checks'][number]
+
+function HealthTable({ label, checks }: { label: string; checks: HealthCheck[] }) {
+  return (
+    <TableShell label={label}>
+      <table className="w-full text-sm">
+        <thead><tr>
+          <th scope="col" className={headings}>System</th>
+          <th scope="col" className={headings}>Operation</th>
+          <th scope="col" className={headings}>Status</th>
+          <th scope="col" className={headings}>Latest evidence</th>
+          <th scope="col" className={headings}>Last checked</th>
+          <th scope="col" className={headings}>Last success</th>
+        </tr></thead>
+        <tbody className="divide-y divide-gray-200">
+          {checks.map((check) => (
+            <tr key={check.source}>
+              <th scope="row" className={`${cell} text-left`}>{WORKFLOWS[check.workflow].label}</th>
+              <td className={cell}>{check.label}</td>
+              <td className={cell}>
+                <StatusBadge tone={check.status === 'Failing' ? 'critical' : check.status === 'Healthy' ? 'positive'
+                  : check.status === 'Reachable' ? 'info' : check.status === 'Stale' ? 'warning' : 'muted'}>
+                  {check.status === 'Unknown' ? 'Unverified' : check.status}
+                </StatusBadge>
+              </td>
+              <td className={cell}>{check.latestRun
+                ? <Link className="underline" href={`${path}?run=${check.latestRun}#workflow-timeline`}>{check.detail}</Link>
+                : check.detail}</td>
+              <td className={cell}><Time value={check.lastChecked} /></td>
+              <td className={cell}><Time value={check.lastSuccess} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </TableShell>
+  )
+}
+
 export default async function SystemHealthPage({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
@@ -29,44 +68,27 @@ export default async function SystemHealthPage({ searchParams }: {
     readIssues(),
   ]).catch(() => [null, null] as const)
   const deployment = process.env.VERCEL_GIT_COMMIT_SHA
+  const connection = (check: HealthCheck) => check.workflow === 'cloudflare' || check.workflow === 'neon'
 
   return (
     <div className="space-y-5">
-      <PageHeader title="System Health" description="See which workflow failed, where it stopped, and when it recovered. Times are shown in New Zealand time." />
+      <PageHeader title="System Health" description="See which workflow failed, where it stopped, and when it recovered. Times are shown in New Zealand time."
+        actions={dependencyChecksAvailable() && (
+          <form action={checkHealthDependencies}><PrecisionButton type="submit">Check dependencies</PrecisionButton></form>
+        )} />
       {!health || !issues ? <FeedbackState tone="error">System Health records are unavailable. Refresh to try again.</FeedbackState> : <>
         <DataPanel title="Workflow status">
-          <TableShell label="Workflow status">
-            <table className="w-full text-sm">
-              <thead><tr>
-                <th scope="col" className={headings}>Workflow</th>
-                <th scope="col" className={headings}>Operation</th>
-                <th scope="col" className={headings}>Status</th>
-                <th scope="col" className={headings}>Latest evidence</th>
-                <th scope="col" className={headings}>Last success</th>
-              </tr></thead>
-              <tbody className="divide-y divide-gray-200">
-                {health.checks.map((check) => (
-                  <tr key={check.source}>
-                    <th scope="row" className={`${cell} text-left`}>{WORKFLOWS[check.workflow].label}</th>
-                    <td className={cell}>{check.label}</td>
-                    <td className={cell}>
-                      <StatusBadge tone={check.status === 'Failing' ? 'critical' : check.status === 'Healthy' ? 'positive' : check.status === 'Stale' ? 'warning' : 'muted'}>
-                        {check.status}
-                      </StatusBadge>
-                    </td>
-                    <td className={cell}>{check.latestRun
-                      ? <Link className="underline" href={`${path}?run=${check.latestRun}#workflow-timeline`}>{check.detail}</Link>
-                      : check.detail}</td>
-                    <td className={cell}><Time value={check.lastSuccess} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableShell>
+          <HealthTable label="Workflow status" checks={health.checks.filter((check) => !connection(check))} />
           <p className="mt-3 text-sm text-gray-600">
             ServiceM8 add-on configuration <StatusBadge tone={health.nativeConfiguration === 'Configuration error' ? 'critical' : 'muted'}>{health.nativeConfiguration}</StatusBadge>
           </p>
           <p className="mt-2 text-sm text-gray-600">Quote Tracker status reflects requests received on each surface.</p>
+        </DataPanel>
+
+        <DataPanel title="Connected services">
+          <HealthTable label="Connected services" checks={health.checks.filter(connection)} />
+          <p className="mt-3 text-sm text-gray-600">Reachable confirms an endpoint responded to its check. R2 metadata and the Neon database query have separate results.</p>
+          {!dependencyChecksAvailable() && <p className="mt-2 text-sm text-gray-600">Live dependency checks are available in production.</p>}
         </DataPanel>
 
         <div id="workflow-timeline">
@@ -174,7 +196,8 @@ export default async function SystemHealthPage({ searchParams }: {
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div><dt className="font-semibold">Web and database readiness</dt><dd>Independent probe endpoint available for a configured monitor.</dd></div>
             <div><dt className="font-semibold">Work Orders and Quote Tracker</dt><dd>Publication, shared ServiceM8 add-on launch, and Quote Tracker page operations.</dd></div>
-            <div><dt className="font-semibold">Workflows awaiting instrumentation</dt><dd>Loss Review, Lead Intake, Clients, PS Generator, calculator, quote delivery and engagement workers, Office Agent, and other integrations or automations.</dd></div>
+            <div><dt className="font-semibold">Cost Calculator</dt><dd>Public page, active pricing, saved enquiries, ServiceM8 handoff and email provider acceptance. Interactive calculation and inbox delivery remain unverified.</dd></div>
+            <div><dt className="font-semibold">Awaiting evidence</dt><dd>Cloudflare scheduled notifier, cleanup and Turnstile. Other integrations include OpenAI, Google Places, and Office Agent.</dd></div>
           </dl>
         </DataPanel>
       </>}

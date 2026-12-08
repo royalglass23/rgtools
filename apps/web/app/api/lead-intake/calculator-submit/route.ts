@@ -21,6 +21,7 @@ import { errorMessage } from '@/lib/error-message'
 import { sendCustomerEstimateEmail } from '@/modules/lead-intake/email/customer-estimate'
 import { syncLeadToServiceM8 } from '@/modules/lead-intake/servicem8/sync'
 import { submitLeadIntakeForUser } from '@/modules/lead-intake/actions'
+import { recordWorkflowEvent } from '@/modules/system-health/events'
 
 const MINIMUM_SUBMIT_AGE_MS = 3000
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -29,6 +30,13 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'https://rgtools.co.nz',
   'https://www.rgtools.co.nz',
 ]
+
+type CalculatorStage = 'lead-map' | 'lead-lookup' | 'lead-save' | 'servicem8-schedule'
+  | 'servicem8-handoff' | 'email-schedule' | 'email-config' | 'estimate-email'
+
+function recordCalculatorStage(runId: string, stage: CalculatorStage, outcome: 'succeeded' | 'failed') {
+  return recordWorkflowEvent({ workflow: 'cost-calculator', stage, outcome, runId })
+}
 
 function allowedOrigins(): string[] {
   const configured = process.env.CALCULATOR_ALLOWED_ORIGIN
@@ -52,6 +60,7 @@ export async function POST(request: NextRequest) {
   const ip = getClientIp(request.headers)
   const trustedServerRequest = isTrustedServerRequest(request)
   let payload: unknown = null
+  let failureStage: CalculatorStage | undefined
 
   try {
     const originResult = validateOrigin(request, trustedServerRequest)
@@ -107,15 +116,19 @@ export async function POST(request: NextRequest) {
       })
     } catch (error) {
       const message = errorMessage(error)
+      await recordCalculatorStage(correlationId, 'lead-map', 'failed')
       await deadLetter({ correlationId, ip, stage: 'map', error: message, payload, submissionRef })
       return json({ error: 'Unable to submit lead' }, 500, request)
     }
 
+    failureStage = 'lead-lookup'
     const existingLead = await findCalculatorLeadBySubmissionRef(submissionRef)
     if (existingLead) {
+      failureStage = 'email-schedule'
       const emailInput = buildCustomerEmailInput(existingLead.leadId, submission, input, correlationId)
       const emailAlreadySent = await hasCompletedCustomerEstimateEmail(existingLead.leadId, emailInput.to)
-      scheduleLeadDelivery({
+      failureStage = undefined
+      await scheduleLeadDelivery({
         leadId: existingLead.leadId,
         emailInput,
         correlationId,
@@ -131,6 +144,7 @@ export async function POST(request: NextRequest) {
       }, 200, request)
     }
 
+    failureStage = 'lead-save'
     let result
     try {
       result = await submitLeadIntakeForUser(input, null, { syncServiceM8: false })
@@ -152,12 +166,14 @@ export async function POST(request: NextRequest) {
         forceContactReview: true,
       })
     }
+    failureStage = undefined
     if (!('success' in result)) {
       await deadLetter({ correlationId, ip, stage: 'save', error: result.error, payload, submissionRef })
       return json({ error: 'Unable to submit lead' }, 500, request)
     }
 
     logSubmit({ correlationId, ip, stage: 'save', outcome: 'accepted', reason: result.leadId })
+    await recordCalculatorStage(correlationId, 'lead-save', 'succeeded')
     if (result.contactReviewReason) {
       logSubmit({
         correlationId,
@@ -169,7 +185,7 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    scheduleLeadDelivery({
+    await scheduleLeadDelivery({
       leadId: result.leadId,
       emailInput: buildCustomerEmailInput(result.leadId, submission, input, correlationId),
       correlationId,
@@ -179,6 +195,7 @@ export async function POST(request: NextRequest) {
 
     return json({ ok: true, leadId: result.leadId, submissionRef }, 200, request)
   } catch (error) {
+    if (failureStage) await recordCalculatorStage(correlationId, failureStage, 'failed')
     const diagnostic = databaseDiagnostic(error)
     const contactConflict = isProvisionalPhoneConflict(diagnostic)
     const reason = contactConflict ? 'contact_details_conflict' : 'unexpected_save_failure'
@@ -224,7 +241,7 @@ function buildCustomerEmailInput(
   }
 }
 
-function scheduleLeadDelivery({
+async function scheduleLeadDelivery({
   leadId,
   emailInput,
   correlationId,
@@ -250,8 +267,14 @@ function scheduleLeadDelivery({
               outcome: sm8.ok ? 'accepted' : 'error',
               reason: sm8.ok ? sm8.reference : sm8.error,
             })
+            if (!sm8.ok) {
+              await recordCalculatorStage(correlationId, 'servicem8-handoff', 'failed')
+            } else if (!sm8.reference.startsWith('linked:') && sm8.reference !== `inbox:${leadId}:unchanged`) {
+              await recordCalculatorStage(correlationId, 'servicem8-handoff', 'succeeded')
+            }
           } catch (error) {
             logSubmit({ correlationId, ip, stage: 'sm8', outcome: 'error', reason: errorMessage(error) })
+            await recordCalculatorStage(correlationId, 'servicem8-handoff', 'failed')
           }
         })(),
       ]
@@ -267,8 +290,14 @@ function scheduleLeadDelivery({
               outcome: emailResult.ok ? 'accepted' : 'error',
               reason: emailResult.ok ? 'queued' : emailResult.error,
             })
+            if (emailResult.ok && emailResult.skipped) {
+              await recordCalculatorStage(correlationId, 'email-config', 'failed')
+            } else {
+              await recordCalculatorStage(correlationId, 'estimate-email', emailResult.ok ? 'succeeded' : 'failed')
+            }
           } catch (error) {
             logSubmit({ correlationId, ip, stage: 'email', outcome: 'error', reason: errorMessage(error) })
+            await recordCalculatorStage(correlationId, 'estimate-email', 'failed')
           }
         })())
       }
@@ -277,6 +306,9 @@ function scheduleLeadDelivery({
     })
   } catch (schedulingError) {
     logSubmit({ correlationId, ip, stage: 'delivery', outcome: 'error', reason: errorMessage(schedulingError) })
+    const failures = [recordCalculatorStage(correlationId, 'servicem8-schedule', 'failed')]
+    if (sendEmail) failures.push(recordCalculatorStage(correlationId, 'email-schedule', 'failed'))
+    await Promise.all(failures)
   }
 }
 

@@ -1,6 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
-import { db } from '@/lib/db'
-import { sql } from 'drizzle-orm'
+import { checkDatabase } from '@/modules/system-health/database-check'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -18,16 +17,10 @@ export async function GET(request: Request) {
   const supplied = Buffer.from(header)
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return status(401)
 
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const ready = await Promise.race([
-      db.execute(sql`select 1`).then(() => true),
-      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), 3_000) }),
-    ])
-    return status(ready ? 200 : 503)
+    await checkDatabase()
+    return status(200)
   } catch {
     return status(503)
-  } finally {
-    clearTimeout(timer)
   }
 }

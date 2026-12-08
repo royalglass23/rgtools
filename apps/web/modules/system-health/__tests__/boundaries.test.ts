@@ -9,7 +9,7 @@ vi.mock('next/navigation', () => ({ redirect: (path: string) => { throw new Erro
 
 import { GET } from '@/app/api/system-health/ready/route'
 import { requireSystemHealthAdmin } from '../access'
-import { recordHealthIssue, resolveHealthIssue } from '../actions'
+import { checkHealthDependencies, recordHealthIssue, resolveHealthIssue } from '../actions'
 import { recordWorkflowEvent } from '../events'
 
 const adminId = '00000000-0000-4000-8000-000000000001'
@@ -25,6 +25,19 @@ afterEach(() => {
 })
 
 describe('System Health access and persistence boundaries', () => {
+  it('does not run a production dependency probe for staff or from a preview', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    vi.stubEnv('VERCEL_ENV', 'production')
+    auth.mockResolvedValueOnce({ user: { id: adminId, role: 'staff' } })
+    await expect(checkHealthDependencies()).rejects.toThrow('/?denied=system-health')
+    vi.stubEnv('VERCEL_ENV', 'preview')
+    auth.mockResolvedValueOnce({ user: { id: adminId, role: 'admin' } })
+    select.mockReturnValue({ from: () => ({ where: () => ({ limit: async () => [{ role: 'admin' }] }) }) })
+    await expect(checkHealthDependencies()).rejects.toThrow('/admin/system-health')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+    expect(insert).not.toHaveBeenCalled()
+  })
   it('requires a current admin before reading or resolving issues', async () => {
     auth.mockResolvedValueOnce(null)
     await expect(requireSystemHealthAdmin()).rejects.toThrow('/login')

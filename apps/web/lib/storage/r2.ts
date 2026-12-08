@@ -1,6 +1,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   NotFound,
   PutObjectCommand,
@@ -24,6 +25,8 @@ type PresignedPutInput = {
   now?: Date
 }
 
+export class R2ConfigurationError extends Error {}
+
 function readR2Env(): R2Env {
   const isDev = process.env.NODE_ENV === 'development'
 
@@ -46,7 +49,7 @@ function readR2Env(): R2Env {
   ].filter(Boolean)
 
   if (missing.length > 0) {
-    throw new Error(`R2 storage driver is selected but missing env vars: ${missing.join(', ')}`)
+    throw new R2ConfigurationError(`R2 storage driver is selected but missing env vars: ${missing.join(', ')}`)
   }
 
   return {
@@ -60,6 +63,11 @@ function readR2Env(): R2Env {
 export class R2QuoteStorage implements QuoteStorage {
   private client: S3Client | null = null
   private bucket: string | null = null
+
+  async checkBucket(signal: AbortSignal): Promise<void> {
+    const { client, bucket } = this.getClient()
+    await client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal: signal })
+  }
 
   private getClient(): { client: S3Client; bucket: string } {
     if (!this.client || !this.bucket) {
