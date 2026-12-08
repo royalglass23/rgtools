@@ -168,7 +168,13 @@ describe('ServiceM8 native Ops Dashboard HTML', () => {
     expect(document.body.textContent).toContain('Outside latest Kanban publication')
     expect(document.body.textContent).toContain('Decision history')
     expect(document.querySelector('a')?.getAttribute('href')).toBe(`https://go.servicem8.com/OpenJob/${row.jobUuid}`)
-    expect([...document.querySelectorAll('button')].find(button => button.textContent === 'Confirm')?.disabled).toBe(true)
+    expect(document.querySelector('input[name=action][value=confirm]')).toBeNull()
+    expect(document.body.textContent).not.toContain('A supported suggestion is needed to confirm.')
+  })
+  it('offers Confirm suggestion only for an available supported suggestion', () => {
+    const document = documentFor(renderOpsScreen({ view: 'loss-detail', row: reviewFixture() }, context))
+    const confirm = document.querySelector('form:has(input[name=action][value=confirm])')
+    expect(confirm?.closest('details')?.querySelector('summary')?.textContent).toBe('Confirm suggestion')
   })
   it('links a reviewed row directly to visible decision history, newest first', () => {
     const first: LossDecision = {

@@ -81,7 +81,6 @@ body[data-ops-view] .review-form [data-review-outcomes]{border:0;border-top:1px 
 body[data-ops-view] .review-form textarea{min-height:72px}
 body[data-ops-view] .review-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 body[data-ops-view] .review-footer form{margin:0}
-body[data-ops-view] .review-unavailable button{margin-right:8px}
 body[data-ops-view] .review-context{border-top:1px solid var(--border);padding-top:8px}
 body[data-ops-view] .review-history{border-top:1px solid var(--border);padding-top:16px;scroll-margin-block:16px}
 body[data-ops-view] .review-history summary{font-weight:600}

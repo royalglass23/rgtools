@@ -80,7 +80,7 @@ async function main() {
   const log = openSync(path.join(evidence, 'http-app.log'), 'w')
   const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3060'], {
     cwd: web, windowsHide: true, stdio: ['ignore', log, log],
-    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin, OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '', KANBAN_LOSS_REVIEW_READ_SECRET: readSecret },
+    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin, OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '', KANBAN_LOSS_REVIEW_READ_SECRET: readSecret, SERVICEM8_API_KEY: '' },
   })
   const request = (route: string, options: RequestInit = {}) => fetch(base + route, { ...options, redirect: 'manual' })
   function token(staff = linkedStaff, jti = randomUUID(), age = 0, eventName = 'ops_dashboard_menu', job?: string) {
@@ -235,6 +235,7 @@ async function main() {
     const retried = await view(save); assert.equal(retried.status, 200)
     const reviewed = await readLossReviewCase(jobUuid)
     assert.equal(reviewed?.history.length, 1); assert.equal(reviewed.decision?.actorId, adminId)
+    assert.equal(reviewed.decision?.reviewerName, `RGTools user: ops-fictional-admin-${marker}`)
     const originalDecision = JSON.stringify(reviewed.decision)
     const newer = structuredClone(packet); newer.publicationId = randomUUID()
     newer.sourceAsOf = new Date(Date.now() + 100).toISOString(); newer.generatedAt = new Date(Date.now() + 200).toISOString()
