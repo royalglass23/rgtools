@@ -6,7 +6,17 @@ const SESSION_SECONDS = 600
 const MAX_PREVIEW_BYTES = 1024 * 1024
 export interface OpsIdentity { accountUuid: string; staffUuid: string; userId: string }
 export interface OpsSession extends OpsIdentity { nonce: string; expiresAt: number }
-export interface OpsLaunch { accountUuid: string; staffUuid: string; jobUuid?: string; replayId: string; expiresAt: number }
+interface OpsLaunchIdentity { accountUuid: string; staffUuid: string; replayId: string; expiresAt: number }
+export type OpsLaunch = OpsLaunchIdentity & (
+  | { eventName: 'ops_dashboard_menu'; jobUuid?: undefined }
+  | { eventName: 'ops_loss_review' | 'ops_get_quote_link'; jobUuid: string }
+)
+export type OpsQuoteIntent = { kind: 'create' } | { kind: 'reactivate'; revision: string }
+export interface OpsQuoteSession extends OpsIdentity {
+  jobUuid: string
+  expiresAt: number
+  intent: OpsQuoteIntent | null
+}
 
 export class OpsAuthError extends Error {
   constructor() { super('Invalid or expired RGTools authorization.'); this.name = 'OpsAuthError' }
@@ -46,7 +56,7 @@ function read(token: string, key: string | Buffer, maxBytes: number) {
   if (signature.length !== expected.length || !timingSafeEqual(signature, expected)) invalid()
   return json(payloadPart)
 }
-type Purpose = 'session' | 'preview' | 'setup'
+type Purpose = 'session' | 'preview' | 'setup' | 'quote-link'
 function key(config: OpsConfig, purpose: Purpose) {
   return createHmac('sha256', config.appSecret).update(`ops-dashboard.${purpose}.v1`).digest()
 }
@@ -70,7 +80,7 @@ export function verifyOpsLaunch(token: string, config: OpsConfig, now = new Date
   const at = seconds(now)
   if (typeof payload.eventName !== 'string') invalid()
   const eventName = payload.eventName.toLowerCase()
-  if (payload.eventVersion !== '1.0' || !['ops_dashboard_menu', 'ops_loss_review'].includes(eventName) || !isRecord(payload.auth)) invalid()
+  if (payload.eventVersion !== '1.0' || (eventName !== 'ops_dashboard_menu' && eventName !== 'ops_loss_review' && eventName !== 'ops_get_quote_link') || !isRecord(payload.auth)) invalid()
   exact(payload.auth, ['accountUUID', 'staffUUID'])
   const { accountUUID, staffUUID } = payload.auth
   if (!uuid(accountUUID) || accountUUID.toLowerCase() !== config.accountUuid || !uuid(staffUUID)) invalid()
@@ -80,14 +90,14 @@ export function verifyOpsLaunch(token: string, config: OpsConfig, now = new Date
   if (payload.nbf !== undefined && (!Number.isSafeInteger(payload.nbf) || (payload.nbf as number) > at + 30)) invalid()
   if (payload.iss !== undefined && (typeof payload.iss !== 'string' || payload.iss.length > 1024)) invalid()
   if (payload.aud !== undefined && !(typeof payload.aud === 'string' || (Array.isArray(payload.aud) && payload.aud.length <= 16 && payload.aud.every(value => typeof value === 'string' && value.length <= 1024)))) invalid()
-  let jobUuid: string | undefined
-  if (eventName === 'ops_loss_review') {
+  const launch = { accountUuid: accountUUID.toLowerCase(), staffUuid: staffUUID.toLowerCase(), replayId: replayId(accountUUID.toLowerCase(), payload.jti), expiresAt: (payload.iat as number) + 300 }
+  if (eventName !== 'ops_dashboard_menu') {
     if (!isRecord(payload.eventArgs)) invalid()
     exact(payload.eventArgs, ['jobUUID'])
     if (!uuid(payload.eventArgs.jobUUID)) invalid()
-    jobUuid = payload.eventArgs.jobUUID.toLowerCase()
+    return { ...launch, eventName, jobUuid: payload.eventArgs.jobUUID.toLowerCase() }
   } else if (!(Array.isArray(payload.eventArgs) && payload.eventArgs.length === 0) && !(isRecord(payload.eventArgs) && Object.keys(payload.eventArgs).length === 0)) invalid()
-  return { accountUuid: accountUUID.toLowerCase(), staffUuid: staffUUID.toLowerCase(), ...(jobUuid ? { jobUuid } : {}), replayId: replayId(accountUUID.toLowerCase(), payload.jti), expiresAt: (payload.iat as number) + 300 }
+  return { ...launch, eventName }
 }
 
 function identity(value: unknown, config: OpsConfig): OpsIdentity {
@@ -111,6 +121,31 @@ export function verifyOpsSession(token: string, config: OpsConfig, now = new Dat
   lifetime(payload, seconds(now))
   if (payload.v !== 1 || payload.purpose !== 'session' || !uuid(payload.nonce)) invalid()
   return { ...identity(payload, config), nonce: payload.nonce, expiresAt: payload.exp as number }
+}
+
+export function issueOpsQuoteSession(session: OpsQuoteSession, config: OpsConfig, now = new Date()): string {
+  const at = seconds(now)
+  if (!uuid(session.jobUuid) || !Number.isSafeInteger(session.expiresAt) || session.expiresAt <= at || session.expiresAt > at + SESSION_SECONDS) invalid()
+  return sign({ ...identity(session, config), v: 1, purpose: 'quote-link', iat: at, exp: session.expiresAt,
+    jobUuid: session.jobUuid, intent: session.intent }, config, 'quote-link', 4096)
+}
+
+export function verifyOpsQuoteSession(token: string, config: OpsConfig, now = new Date()): OpsQuoteSession {
+  const payload = read(token, key(config, 'quote-link'), 4096)
+  exact(payload, ['v', 'purpose', 'accountUuid', 'staffUuid', 'userId', 'jobUuid', 'intent', 'iat', 'exp'])
+  lifetime(payload, seconds(now))
+  if (payload.v !== 1 || payload.purpose !== 'quote-link' || !uuid(payload.jobUuid)) invalid()
+  const actor = identity(payload, config)
+  const common = { ...actor, jobUuid: payload.jobUuid, expiresAt: payload.exp as number }
+  if (payload.intent === null) return { ...common, intent: null }
+  if (!isRecord(payload.intent)) invalid()
+  if (payload.intent.kind === 'create') {
+    exact(payload.intent, ['kind'])
+    return { ...common, intent: { kind: 'create' } }
+  }
+  exact(payload.intent, ['kind', 'revision'])
+  if (payload.intent.kind !== 'reactivate' || typeof payload.intent.revision !== 'string' || !payload.intent.revision.length || payload.intent.revision.length > 128) invalid()
+  return { ...common, intent: { kind: 'reactivate', revision: payload.intent.revision } }
 }
 function decisionInput(value: unknown): SaveDecisionInput {
   if (!isRecord(value)) invalid()

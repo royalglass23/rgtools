@@ -61,7 +61,7 @@ function pdfRequest(code: string, cookieValue?: string) {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  mockSqlFn.mockReset()
 })
 
 describe('MT-67: PDF gate server-side enforcement', () => {
@@ -109,6 +109,34 @@ describe('MT-67: PDF gate server-side enforcement', () => {
       mockSqlFn.mockResolvedValueOnce([ungatedQuoteRow])
       const res = await worker.fetch(pdfRequest(CODE), makeEnv())
       expect(res.status).toBe(200)
+    })
+
+    it('uses the currently published PDF if a refresh retired the key just read', async () => {
+      const newKey = 'quotes/test/new.pdf'
+      mockSqlFn.mockResolvedValueOnce([ungatedQuoteRow]).mockResolvedValueOnce([{ ...ungatedQuoteRow, pdf_storage_key: newKey }])
+      const get = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ body: 'Replacement PDF' })
+      const res = await worker.fetch(pdfRequest(CODE), makeEnv({ QUOTES_BUCKET: { get } }))
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Content-Type')).toBe('application/pdf')
+      expect(await res.text()).toBe('Replacement PDF')
+      expect(get.mock.calls).toEqual([[ungatedQuoteRow.pdf_storage_key], [newKey]])
+    })
+
+    it('rechecks customer access before using a replacement PDF', async () => {
+      mockSqlFn.mockResolvedValueOnce([ungatedQuoteRow]).mockResolvedValueOnce([{ ...gatedQuoteRow, pdf_storage_key: 'quotes/test/new.pdf' }])
+      const get = vi.fn().mockResolvedValueOnce(null)
+      const res = await worker.fetch(pdfRequest(CODE), makeEnv({ QUOTES_BUCKET: { get } }))
+      expect(res.status).toBe(403)
+      expect(get.mock.calls).toEqual([[ungatedQuoteRow.pdf_storage_key]])
+    })
+
+    it('stops after one reread if the current key is still missing', async () => {
+      mockSqlFn.mockResolvedValueOnce([ungatedQuoteRow]).mockResolvedValueOnce([ungatedQuoteRow])
+      const get = vi.fn().mockResolvedValueOnce(null)
+      const res = await worker.fetch(pdfRequest(CODE), makeEnv({ QUOTES_BUCKET: { get } }))
+      expect(res.status).toBe(404)
+      expect(get.mock.calls).toEqual([[ungatedQuoteRow.pdf_storage_key]])
+      expect(mockSqlFn).toHaveBeenCalledTimes(2)
     })
   })
 

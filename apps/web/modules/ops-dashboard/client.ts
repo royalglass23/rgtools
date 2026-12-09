@@ -10,18 +10,31 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start(openLossHistory = fa
   let disposed = false;
   let interval;
   let cleanupPreviews = () => {};
+  const quoteLinkView = body.dataset.opsView === 'get-quote-link';
   function announce(message) { if (status) status.textContent = message; }
   function expire() {
     if (disposed) return;
     expired = true;
     cleanupPreviews();
-    announce('Your access session expired. Your draft stays on this page. Copy any unsaved text, then reopen RGTools from ServiceM8 before continuing.');
+    announce(quoteLinkView ? 'Your session expired. Reopen Get quote link from ServiceM8.' : 'Your access session expired. Your draft stays on this page. Copy any unsaved text, then reopen RGTools from ServiceM8 before continuing.');
     document.querySelectorAll('button').forEach(button => { button.disabled = true; });
   }
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) { expire(); return; }
   const expiryTimer = setTimeout(expire, Math.min(expiresAt - Date.now(), 2147483647));
   const bootstrap = document.querySelector('[data-ops-bootstrap]');
   if (bootstrap && new URL(bootstrap.action).origin !== location.origin) { bootstrap.submit(); return; }
+  const copy = body.querySelector('[data-copy-quote-link]');
+  const link = body.querySelector('#tracked-link');
+  if (copy && link) copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(link.value);
+      announce('Quote link copied.');
+    } catch {
+      link.focus();
+      link.select();
+      announce('Select Copy from your browser or press Ctrl+C to copy the link.');
+    }
+  });
   document.querySelector(openLossHistory ? '#loss-decision-history' : '[data-inline-loss-editor]')?.focus();
   document.querySelectorAll('[data-correction-form]').forEach(form => {
     const outcome = form.elements.namedItem('outcome');
@@ -111,7 +124,7 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start(openLossHistory = fa
     const response = await fetch(target.toString(), {
       method: 'POST', credentials: 'omit', mode: 'same-origin', redirect: 'error',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(new FormData(form)), signal: AbortSignal.timeout(15000)
+      body: new URLSearchParams(new FormData(form)), signal: AbortSignal.timeout(quoteLinkView ? 45000 : 15000)
     });
     if (response.status === 403) { if (!disposed) expire(); throw new Error('Dashboard session unavailable'); }
     return response;
@@ -129,7 +142,8 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start(openLossHistory = fa
     try {
       const response = await request(form);
       if (disposed || expired) return;
-      if ((!response.ok && ![400, 409].includes(response.status)) || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Dashboard could not complete');
+      const expectedError = [400, 409].includes(response.status) || (quoteLinkView && response.status === 503);
+      if ((!response.ok && !expectedError) || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Dashboard could not complete');
       const page = new DOMParser().parseFromString(await response.text(), 'text/html');
       if (!page.body.dataset.opsView || disposed || expired) throw new Error('Dashboard response unavailable');
       page.querySelectorAll('script').forEach(script => script.remove());
@@ -142,7 +156,7 @@ export const OPS_CLIENT_SCRIPT = String.raw`(function start(openLossHistory = fa
       body.replaceWith(document.importNode(page.body, true));
       start(form.hasAttribute('data-open-loss-history'));
     } catch {
-      if (!expired && !disposed) announce('The request could not complete. Your draft is retained; check the saved review before retrying.');
+      if (!expired && !disposed) announce(quoteLinkView ? 'Could not confirm the result. Try again to retrieve the tracked link.' : 'The request could not complete. Your draft is retained; check the saved review before retrying.');
     } finally {
       submitting = false;
       if (!disposed && !expired) buttons.forEach(button => { button.disabled = false; });

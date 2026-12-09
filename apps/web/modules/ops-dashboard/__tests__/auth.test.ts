@@ -2,7 +2,7 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { getOpsConfig, type OpsConfig } from '../config'
-import { issueOpsPreview, issueOpsSession, issueOpsSetup, verifyOpsLaunch, verifyOpsPreview, verifyOpsSession, verifyOpsSetup } from '../auth'
+import { issueOpsPreview, issueOpsQuoteSession, issueOpsSession, issueOpsSetup, verifyOpsLaunch, verifyOpsPreview, verifyOpsQuoteSession, verifyOpsSession, verifyOpsSetup } from '../auth'
 import { emptyReviewValues, type SaveDecisionInput } from '@/modules/loss-review/domain'
 
 const accountUuid = '11111111-1111-4111-8111-111111111111'
@@ -63,6 +63,14 @@ describe('native launch authorization', () => {
 })
 
 describe('purpose-separated capabilities', () => {
+  it('binds the current job, actor and reactivation command to a short-lived quote-only session', () => {
+    const quote = { ...identity, jobUuid, expiresAt: seconds + 600, intent: { kind: 'reactivate' as const, revision: 'fictional-revision' } }
+    const token = issueOpsQuoteSession(quote, config, now)
+    expect(verifyOpsQuoteSession(token, config, now)).toEqual(quote)
+    expect(() => verifyOpsQuoteSession(token, config, new Date(now.getTime() + 600000))).toThrow()
+    expect(() => verifyOpsSession(token, config, now)).toThrow()
+    expect(() => verifyOpsQuoteSession(issueOpsSession(identity, config, now), config, now)).toThrow()
+  })
   it('issues a ten-minute session and rejects expiry, account mismatch and altered signatures', () => {
     const token = issueOpsSession(identity, config, now)
     expect(verifyOpsSession(token, config, now)).toMatchObject({ ...identity, expiresAt: seconds + 600 })

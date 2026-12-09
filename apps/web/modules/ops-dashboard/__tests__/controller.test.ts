@@ -25,7 +25,7 @@ function fixture(overrides: Partial<OpsDependencies> = {}) {
     quoteOverview: vi.fn().mockResolvedValue({ marker: 'fictional-overview' }),
     quoteList: vi.fn().mockResolvedValue({ marker: 'fictional-list' }),
     quoteDetail: vi.fn().mockResolvedValue({ marker: 'fictional-detail' }),
-    verifyLaunch: vi.fn(() => ({ accountUuid, staffUuid: actor.staffUuid, replayId: actor.id, expiresAt: session.expiresAt })),
+    verifyLaunch: vi.fn(() => ({ eventName: 'ops_dashboard_menu' as const, accountUuid, staffUuid: actor.staffUuid, replayId: actor.id, expiresAt: session.expiresAt })),
     issueSession: vi.fn(() => 'session-token'), verifySession: vi.fn(() => session),
     issuePreview: vi.fn(() => 'bound-preview'), verifyPreview: vi.fn(() => input),
     latestWorkOrders: vi.fn(async () => null), latestLosses: vi.fn(async () => null), losses: vi.fn(async () => [row]),
@@ -118,6 +118,125 @@ function signedNativeEvent(patch: Record<string, unknown> = {}, secret = config.
   const body = [{ alg: 'HS256', typ: 'JWT' }, payload].map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
   return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`
 }
+
+describe('Get quote link on a signed ServiceM8 job', () => {
+  const token = (eventArgs: unknown = { jobUUID: row.jobUuid }) => signedNativeEvent({ eventName: 'OpS_GeT_QuOtE_LiNk', eventArgs })
+  const link = 'https://quotes.royalglass.co.nz/q/fictional'
+  const expiresAt = new Date('2027-01-01T00:00:00Z')
+  function setup(overrides: Partial<OpsDependencies> = {}) {
+    const quoteLinkState = vi.fn<OpsDependencies['quoteLinkState']>().mockResolvedValue({ kind: 'missing' })
+    const createQuoteLink = vi.fn<OpsDependencies['createQuoteLink']>().mockResolvedValue({ ok: false, reason: 'no_quote_pdf', message: 'Generate the quote in ServiceM8 first.' })
+    const canTrackQuotes = vi.fn<OpsDependencies['canTrackQuotes']>().mockResolvedValue(true)
+    const { handlers, deps } = fixture({ config: () => ({ ...config, quoteLinkEnabled: true }), verifyLaunch: verifyOpsLaunch,
+      render: renderOpsScreen, quoteLinkState, createQuoteLink, canTrackQuotes,
+      expirySettings: async () => ({ defaultPreset: '30d' }), ...overrides })
+    return { handlers, deps, quoteLinkState, createQuoteLink, canTrackQuotes }
+  }
+  function modalForm(html: string, command: string) {
+    const form = Array.from(new DOMParser().parseFromString(html, 'text/html').forms).find(el => new FormData(el).get('command') === command)
+    expect(form).toBeTruthy()
+    return Object.fromEntries(new FormData(form!).entries()) as Record<string, string>
+  }
+  async function launchModal(handlers: ReturnType<typeof createOpsHandlers>) {
+    const response = await handlers.launch(launchRequest(token()))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    return (await response.json()).eventResponse as string
+  }
+
+  it('opens read-only, bootstraps read-only from the ServiceM8 origin, then creates with the configured expiry and mapped actor', async () => {
+    const { handlers, quoteLinkState, createQuoteLink } = setup()
+    const html = await launchModal(handlers)
+    expect(html).toContain('Create tracked link')
+    expect(createQuoteLink).not.toHaveBeenCalled()
+    expect(quoteLinkState).toHaveBeenCalledExactlyOnceWith(row.jobUuid)
+    const bootstrap = await handlers.view(formRequest(modalForm(html, 'show-quote-link')))
+    expect(bootstrap.status).toBe(200)
+    expect(createQuoteLink).not.toHaveBeenCalled()
+    const pending = modalForm(await bootstrap.text(), 'create-quote-link')
+    expect(Object.keys(pending).sort()).toEqual(['command', 'session'])
+    createQuoteLink.mockResolvedValueOnce({ ok: true, quoteId: actor.id, link, expiresAt, shortCode: 'fictional',
+      clientName: 'Fictional', jobAddress: null, quoteValue: '250.00', storageDriver: 'local' })
+    const response = await handlers.view(formRequest(pending))
+    expect(response.status).toBe(200)
+    const completed = await response.text()
+    expect(completed).toContain(link)
+    expect(completed).toContain('Copy link')
+    expect(createQuoteLink).toHaveBeenCalledExactlyOnceWith({ jobUuid: row.jobUuid, ownerUserId: actor.id, expiry: '30d', nativeIntent: { kind: 'create' } })
+    quoteLinkState.mockResolvedValue({ kind: 'live', link, expiresAt })
+    expect(await (await handlers.view(formRequest(pending))).text()).toContain(link)
+    expect(createQuoteLink).toHaveBeenCalledOnce()
+  })
+
+  it('renders actionable missing-PDF and retry screens without leaking source errors', async () => {
+    const { handlers, quoteLinkState, createQuoteLink } = setup()
+    const submit = modalForm(await launchModal(handlers), 'create-quote-link')
+    quoteLinkState.mockRejectedValueOnce(new Error('private state read failure'))
+    const unavailable = await handlers.view(formRequest(submit))
+    expect(unavailable.status).toBe(503)
+    expect(await unavailable.text()).not.toContain('private')
+    expect(createQuoteLink).not.toHaveBeenCalled()
+    const missing = await handlers.view(formRequest(submit))
+    expect(missing.status).toBe(400)
+    expect(await missing.text()).toContain('Generate the quote in ServiceM8 first.')
+    createQuoteLink.mockRejectedValueOnce(new Error('private backend information'))
+    const failure = await handlers.view(formRequest(submit))
+    expect(failure.status).toBe(503)
+    const body = await failure.text()
+    expect(body).toContain('Could not create the tracked link. Try again.')
+    expect(body).not.toContain('private backend')
+    expect(modalForm(body, 'create-quote-link').session).toBeTruthy()
+  })
+
+  it('shows a live link without a creation form and requires explicit confirmation for reactivation', async () => {
+    const { handlers, quoteLinkState, createQuoteLink } = setup()
+    quoteLinkState.mockResolvedValueOnce({ kind: 'live', link, expiresAt: null })
+    const live = await launchModal(handlers)
+    expect(live).toContain('This link has no expiry date.')
+    expect(live).toContain(link)
+    expect(live).not.toContain('value="create-quote-link"')
+    quoteLinkState.mockResolvedValue({ kind: 'reactivation', revision: 'current-revision' })
+    const inactive = await launchModal(handlers)
+    expect(inactive).toContain('previously shared copies')
+    const reactivate = modalForm(inactive, 'reactivate-quote-link')
+    expect((await handlers.view(formRequest({ ...reactivate, command: 'create-quote-link' }))).status).toBe(403)
+    expect(createQuoteLink).not.toHaveBeenCalled()
+    createQuoteLink.mockResolvedValueOnce({ ok: false, reason: 'confirmation_required', message: 'Changed' })
+    const conflict = await handlers.view(formRequest(reactivate))
+    expect(conflict.status).toBe(409)
+    expect(await conflict.text()).toContain('Review its current state')
+    expect(createQuoteLink).toHaveBeenCalledWith(expect.objectContaining({ jobUuid: row.jobUuid, nativeIntent: { kind: 'reactivate', revision: 'current-revision' } }))
+  })
+
+  it('denies revoked staff, unrelated signed sessions, swapped job data, missing job claim and replay', async () => {
+    const { handlers, canTrackQuotes, createQuoteLink, quoteLinkState } = setup()
+    const submit = modalForm(await launchModal(handlers), 'create-quote-link')
+    expect((await handlers.view(formRequest({ ...submit, jobUuid: actor.id }))).status).toBe(403)
+    expect((await handlers.view(formRequest({ ...submit, session: issueOpsSession(session, config, new Date('2026-12-01T21:00:00Z')) }))).status).toBe(403)
+    const tampered = submit.session.replace(/\.[^.]+$/, '.invalid')
+    expect((await handlers.view(formRequest({ ...submit, session: tampered }))).status).toBe(403)
+    expect((await handlers.launch(launchRequest(token({})))).status).toBe(403)
+    canTrackQuotes.mockResolvedValue(false)
+    expect((await handlers.view(formRequest(submit))).status).toBe(403)
+    expect(await launchModal(handlers)).toContain('does not have RGTools Quote Tracker access')
+    expect(createQuoteLink).not.toHaveBeenCalled()
+    expect(quoteLinkState).toHaveBeenCalledOnce()
+    const replay = setup({ consume: async () => false })
+    expect(await launchModal(replay.handlers)).toContain('Open Get quote link again')
+    expect(replay.quoteLinkState).not.toHaveBeenCalled()
+  })
+
+  it('can disable only the new action even if a signed launch or form is still active', async () => {
+    let quoteLinkEnabled = true
+    const { handlers, createQuoteLink } = setup({ config: () => ({ ...config, quoteLinkEnabled }) })
+    const submit = modalForm(await launchModal(handlers), 'create-quote-link')
+    quoteLinkEnabled = false
+    expect((await handlers.view(formRequest(submit))).status).toBe(403)
+    expect(await launchModal(handlers)).toContain('currently unavailable')
+    expect((await handlers.launch(launchRequest(signedNativeEvent()))).status).toBe(200)
+    expect(createQuoteLink).not.toHaveBeenCalled()
+  })
+})
 
 describe('native callback transport', () => {
   it('reports a verified native Home launch failure and recovery independently of quote views', async () => {
@@ -265,7 +384,7 @@ describe('Ops Dashboard staff and domain boundary', () => {
   })
   it('denies a direct Loss Review job launch for unmapped staff before reading the case', async () => {
     const { deps, handlers } = fixture({ actor: async () => null,
-      verifyLaunch: () => ({ accountUuid, staffUuid: actor.staffUuid, replayId: actor.id, expiresAt: session.expiresAt, jobUuid: row.jobUuid }) })
+      verifyLaunch: () => ({ eventName: 'ops_loss_review', accountUuid, staffUuid: actor.staffUuid, replayId: actor.id, expiresAt: session.expiresAt, jobUuid: row.jobUuid }) })
     expect((await handlers.launch(launchRequest())).status).toBe(403)
     expect(deps.consume).not.toHaveBeenCalled(); expect(deps.loss).not.toHaveBeenCalled()
   })

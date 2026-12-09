@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
-import { modules, quotes, settings, users } from '@rgtools/db/schema'
+import { auditLog, modules, quotes, settings, users } from '@rgtools/db/schema'
 import { DEFAULT_MENU_AVAILABILITY, MENU_AVAILABILITY_SETTING_KEY } from '@/lib/menu-availability'
 import { board6Fixture } from '@/modules/kanban/__tests__/board6-fixture'
 import { publicationFixture } from '@/modules/kanban/__tests__/publication-fixture'
@@ -22,6 +22,85 @@ const expectedUrl = 'postgresql://rg410@127.0.0.1:55450/rg410_loss_review?sslmod
 const { JSDOM } = createRequire(import.meta.url)('jsdom')
 const document = (html: string): Document => new JSDOM(html).window.document
 const exec = promisify(execFile)
+const mockServiceM8Origin = 'https://servicem8.rg420.invalid'
+const viewerOrigin = 'https://quotes.rg420.invalid'
+function blankQuotePdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources <<>> /Contents 4 0 R >>',
+    '<< /Length 0 >>\nstream\nendstream',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+    return offset
+  })
+  return pdf + `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+    + offsets.map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')
+    + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`
+}
+const fixturePdf = blankQuotePdf()
+async function assertViewerPdf(link: string, code: string, storageDir: string) {
+  // Run the actual Worker locally, with its database request bridged to the owned fixture.
+  const viewerRequire = createRequire(path.join(root, 'workers/viewer/package.json'))
+  const { neonConfig } = viewerRequire('@neondatabase/serverless') as { neonConfig: { fetchFunction?: typeof fetch } }
+  const { default: viewer } = viewerRequire('./src/index.ts') as {
+    default: { fetch(request: Request, env: { DATABASE_URL: string; QUOTES_BUCKET: { get(key: string): Promise<{ body: Buffer }> } }): Promise<Response> }
+  }
+  const beforeFetch = neonConfig.fetchFunction
+  neonConfig.fetchFunction = async (_input, init) => {
+    const query = JSON.parse(String(init?.body)) as { query: string; params: unknown[] }
+    assert.deepEqual(query.params, [code])
+    assert.match(query.query, /^\s*SELECT\s[\s\S]+\sFROM quotes\s+WHERE short_code = \$1\s+LIMIT 1\s*$/i)
+    const [prefix, suffix] = query.query.split('$1')
+    assert.ok(prefix && suffix && !query.query.includes(';'))
+    const result = await db.execute(sql`${sql.raw(prefix)}${code}${sql.raw(suffix)}`)
+    return Response.json({
+      fields: result.fields.map(field => ({ name: field.name, dataTypeID: field.dataTypeID })),
+      rows: result.rows.map(row => result.fields.map(field => row[field.name])),
+    })
+  }
+  try {
+    const response = await viewer.fetch(new Request(`${link}/pdf`), {
+      DATABASE_URL: 'postgresql://fixture:fixture@rg420-viewer.invalid/fixture',
+      QUOTES_BUCKET: { async get(key) {
+        assert.match(key, /^quotes\/[A-Za-z0-9]+\/[0-9a-f-]+\.pdf$/)
+        return { body: readFileSync(path.join(storageDir, key)) }
+      } },
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'application/pdf')
+    assert.equal(await response.text(), fixturePdf)
+  } finally {
+    neonConfig.fetchFunction = beforeFetch
+  }
+}
+function quoteSourcePreload(job: string, missingPdfJob: string, attachment: string, jobNumber: string) {
+  // Only the built fixture process uses this source. Any unhandled ServiceM8 request fails locally.
+  const source = `const originalFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.origin !== ${JSON.stringify(mockServiceM8Origin)} && url.hostname !== 'api.servicem8.com') return originalFetch(input, init);
+  if ((init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase() !== 'GET') throw new Error('ServiceM8 writes are forbidden in the fixture');
+  const job = ${JSON.stringify(job)}, missingPdfJob = ${JSON.stringify(missingPdfJob)}, attachment = ${JSON.stringify(attachment)};
+  const filter = url.searchParams.get('$filter') ?? '';
+  if (url.pathname === '/api_1.0/job/' + job + '.json' || url.pathname === '/api_1.0/job/' + missingPdfJob + '.json') {
+    return Response.json({ uuid: url.pathname.split('/').at(-1).slice(0, -5), status: 'Quote', generated_job_id: ${JSON.stringify(jobNumber)}, total_invoice_amount: '250.00' });
+  }
+  if (url.pathname === '/api_1.0/jobmaterial.json' && (filter.includes(job) || filter.includes(missingPdfJob))) return Response.json([]);
+  if (url.pathname === '/api_1.0/attachment.json' && filter.includes(missingPdfJob)) return Response.json([]);
+  if (url.pathname === '/api_1.0/attachment.json' && filter.includes(job)) {
+    return Response.json([{ uuid: attachment, attachment_source: 'QUOTE', active: 1, file_type: 'application/pdf', edit_date: '2026-12-01' }]);
+  }
+  if (url.pathname === '/api_1.0/Attachment/' + attachment + '.file') {
+    return new Response(${JSON.stringify(fixturePdf)}, { headers: { 'Content-Type': 'application/pdf' } });
+  }
+  return new Response(null, { status: 404 });
+};`
+  return `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+}
 const pythonBoard = `
 import json, os, sys, tempfile
 from pathlib import Path
@@ -52,6 +131,8 @@ async function main() {
   const adminId = randomUUID(), staffId = randomUUID(), linkedStaff = randomUUID(), restrictedStaff = randomUUID(), accountUuid = randomUUID()
   const quoteId = randomUUID()
   const appSecret = randomBytes(32).toString('hex'), readSecret = randomBytes(32).toString('hex'), marker = randomUUID().slice(0, 8)
+  const nativeQuoteJob = randomUUID(), missingPdfJob = randomUUID(), attachment = randomUUID(), nativeQuoteNumber = `RG420-${marker}`
+  const storageDir = path.join(evidence, `fictional-quotes-${marker}`)
   await db.transaction(async tx => {
     const proof = await tx.execute(sql`SELECT current_database() AS database, current_user AS role, host(inet_server_addr()) AS host, inet_server_port() AS port, sentinel FROM rgtools_e2e.database_sentinel WHERE id=1`)
     const row = proof.rows[0]
@@ -78,9 +159,14 @@ async function main() {
   }
   mkdirSync(evidence, { recursive: true })
   const log = openSync(path.join(evidence, 'http-app.log'), 'w')
-  const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3060'], {
+  const app = spawn(process.execPath, ['--import', quoteSourcePreload(nativeQuoteJob, missingPdfJob, attachment, nativeQuoteNumber),
+    'node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', '3060'], {
     cwd: web, windowsHide: true, stdio: ['ignore', log, log],
-    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin, OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '', KANBAN_LOSS_REVIEW_READ_SECRET: readSecret, SERVICEM8_API_KEY: '' },
+    env: { ...process.env, NODE_ENV: 'production', OPS_DASHBOARD_ENABLED: 'true', OPS_DASHBOARD_QUOTE_LINK_ENABLED: 'true',
+      OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin,
+      OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '', KANBAN_LOSS_REVIEW_READ_SECRET: readSecret,
+      STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: storageDir, VIEWER_BASE_URL: viewerOrigin,
+      SERVICEM8_API_BASE_URL: `${mockServiceM8Origin}/api_1.0`, SERVICEM8_API_KEY: 'fictional-rg420-read-only', SERVICEM8_API_KEY_FULL: '' },
   })
   const request = (route: string, options: RequestInit = {}) => fetch(base + route, { ...options, redirect: 'manual' })
   function token(staff = linkedStaff, jti = randomUUID(), age = 0, eventName = 'ops_dashboard_menu', job?: string) {
@@ -108,6 +194,7 @@ async function main() {
   }
   const view = async (body: URLSearchParams) => request('/api/ops-dashboard/view', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
   const targetView = (value: string) => (form: HTMLFormElement) => form.querySelector(`input[name="view"][value="${value}"]`) !== null
+  const targetCommand = (value: string) => (form: HTMLFormElement) => form.querySelector(`input[name="command"][value="${value}"]`) !== null
   try {
     const readyBy = Date.now() + 45000
     while (true) {
@@ -117,7 +204,8 @@ async function main() {
     }
     const manifest = await request('/api/ops-dashboard/manifest'); assert.equal(manifest.status, 200)
     const declared = await manifest.json() as { name: string; menuItems: unknown[]; actions: unknown[] }
-    assert.equal(declared.name, 'RGTools'); assert.equal(declared.menuItems.length, 1); assert.equal(declared.actions.length, 0)
+    assert.equal(declared.name, 'RGTools'); assert.equal(declared.menuItems.length, 1)
+    assert.deepEqual(declared.actions, [{ name: 'Get quote link', type: 'online', entity: 'job', iconURL: `${publicOrigin}/favicon-royalglass.png`, event: 'ops_get_quote_link', location: 'modal' }])
     assert.equal((await request('/favicon-royalglass.png')).status, 200)
     assert.equal((await publish(workOrders)).status, 200); assert.equal((await publish(packet)).status, 200)
     assert.equal((await launch('invalid.signature.token')).status, 403)
@@ -180,6 +268,57 @@ async function main() {
     assert.equal((await staffCommand({ command: 'navigate', view: 'quote-tracker' })).status, 403)
     assert.equal((await command({ command: 'navigate', view: 'quote-tracker' })).status, 200)
     await db.update(settings).set({ value: JSON.stringify(DEFAULT_MENU_AVAILABILITY) }).where(eq(settings.key, MENU_AVAILABILITY_SETTING_KEY))
+    async function openQuote(job: string, actorId = linkedStaff) {
+      const response = await launch(token(actorId, randomUUID(), 0, 'ops_get_quote_link', job))
+      assert.equal(response.status, 200)
+      return (await response.json() as { eventResponse: string }).eventResponse
+    }
+    const quoteRows = (job: string) => db.select().from(quotes).where(eq(quotes.servicem8Uuid, job))
+    const initialQuote = await openQuote(nativeQuoteJob)
+    assert.equal((await quoteRows(nativeQuoteJob)).length, 0)
+    const bootstrapQuote = await view(findForm(initialQuote, targetCommand('show-quote-link')))
+    assert.equal(bootstrapQuote.status, 200)
+    assert.equal((await quoteRows(nativeQuoteJob)).length, 0)
+    const quoteSubmit = findForm(await bootstrapQuote.text(), targetCommand('create-quote-link'))
+    const swapped = new URLSearchParams(quoteSubmit); swapped.set('jobUuid', missingPdfJob)
+    assert.equal((await view(swapped)).status, 403)
+    const missing = await view(findForm(await openQuote(missingPdfJob), targetCommand('create-quote-link')))
+    assert.equal(missing.status, 400); assert.match(await missing.text(), /Generate the quote in ServiceM8 first/)
+    assert.equal((await quoteRows(missingPdfJob)).length, 0)
+    const quoteResults = await Promise.all([view(quoteSubmit), view(quoteSubmit)])
+    assert.ok(quoteResults.every(response => response.status === 200))
+    const links = await Promise.all(quoteResults.map(async response => document(await response.text()).querySelector<HTMLInputElement>('#tracked-link')?.value))
+    const [trackedQuote] = await quoteRows(nativeQuoteJob)
+    assert.ok(trackedQuote?.pdfStorageKey && trackedQuote.shortCode)
+    const publishedLink = `${viewerOrigin}/q/${trackedQuote.shortCode}`
+    assert.deepEqual(links, [publishedLink, publishedLink])
+    assert.equal(readFileSync(path.join(storageDir, trackedQuote.pdfStorageKey), 'utf8'), fixturePdf)
+    await assertViewerPdf(publishedLink, trackedQuote.shortCode, storageDir)
+    assert.equal(trackedQuote.ownerUserId, adminId)
+    assert.equal(trackedQuote.workOrderId, nativeQuoteNumber)
+    const quoteAudits = () => db.select().from(auditLog).where(sql`${auditLog.targetId} = ${trackedQuote.id} and ${auditLog.action} = 'quote.tracked_created'`)
+    assert.deepEqual((await quoteAudits()).map(entry => entry.actorId), [adminId])
+    const found = await command({ command: 'navigate', view: 'quote-list', q: trackedQuote.shortCode, trackedIn: 'all' })
+    assert.equal(found.status, 200)
+    const listedQuote = document(await found.text()).querySelector(`input[name="quoteId"][value="${trackedQuote.id}"]`)?.closest('tr')
+    assert.match(listedQuote?.textContent ?? '', /250\.00/)
+    const reopened = await openQuote(nativeQuoteJob)
+    assert.equal(document(reopened).querySelector<HTMLInputElement>('#tracked-link')?.value, publishedLink)
+    assert.ok(document(reopened).querySelector('button[data-copy-quote-link]'))
+    await db.update(quotes).set({ expiresAt: new Date(Date.now() - 60 * 1000), archivedAt: new Date(), emailGateEnabled: true }).where(eq(quotes.id, trackedQuote.id))
+    const reactivation = await openQuote(nativeQuoteJob)
+    assert.match(reactivation, /previously shared copies/)
+    const staleQuoteSubmit = await view(quoteSubmit); assert.equal(staleQuoteSubmit.status, 409)
+    assert.equal((await quoteAudits()).length, 1)
+    const reactivated = await view(findForm(reactivation, targetCommand('reactivate-quote-link')))
+    assert.equal(reactivated.status, 200)
+    assert.equal(document(await reactivated.text()).querySelector<HTMLInputElement>('#tracked-link')?.value, publishedLink)
+    const [afterReactivation] = await quoteRows(nativeQuoteJob)
+    assert.ok(afterReactivation?.pdfStorageKey)
+    assert.equal(readFileSync(path.join(storageDir, afterReactivation.pdfStorageKey), 'utf8'), fixturePdf)
+    assert.equal(afterReactivation.emailGateEnabled, true)
+    assert.equal(afterReactivation.archivedAt, null)
+    assert.equal((await quoteAudits()).length, 2)
     const workVersion = await command({ command: 'version', view: 'work-orders' })
     assert.equal(workVersion.status, 200); assert.equal((await workVersion.json()).version, workOrders.publicationId)
     const refresh = await command({ command: 'refresh-work-orders' })
@@ -298,6 +437,7 @@ async function main() {
       updatedSourcePreservedDecision: true, inlineDecisionSaved: true, nextKanbanBuildAppliedExactRevision: true,
       nextPublicationPreservedDecisionAndFlaggedReReview: true, noCredentialsLoginRequiredForEmbeddedStaff: true, mixedCaseMenuAndJobEvents: true,
       staffWorkOrdersAndLossAccess: true, independentPageSizes: true, publicationHistory: true, acceptedVersionChecks: true,
+      quoteLinkLaunchReadOnly: true, quoteLinkFictionalPdfAndAudit: true, quoteLinkViewerDelivery: true, quoteLinkConcurrentReuse: true, quoteLinkExplicitReactivation: true,
       unconfiguredRefreshMadeNoExternalRequest: true, mappingRevocation: true, lossListContextRetained: true }
     writeFileSync(path.join(evidence, 'http-acceptance.json'), JSON.stringify(result, null, 2))
     console.log('RGTools HTTP acceptance PASS: direct Loss Review save, Unknown outcome, exact Board 6 revision preservation, retry and staff access checks.')
