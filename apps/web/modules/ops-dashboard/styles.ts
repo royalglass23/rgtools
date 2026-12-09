@@ -22,6 +22,7 @@ body[data-ops-view] label{display:block;margin:8px 0;font-weight:600}
 body[data-ops-view] input:not([type=checkbox]):not([type=hidden]),body[data-ops-view] select,body[data-ops-view] textarea{display:block;max-width:100%;padding:8px;border:1px solid var(--strong-border);border-radius:3px;background:var(--surface);color:var(--ink);font-weight:400}
 body[data-ops-view] input:not([disabled]):focus,body[data-ops-view] select:not([disabled]):focus,body[data-ops-view] textarea:not([disabled]):focus{border-color:var(--accent);box-shadow:none}
 body[data-ops-view] textarea{width:100%;min-height:90px}
+body[data-ops-view="get-quote-link"] #tracked-link{width:100%}
 body[data-ops-view] fieldset{border:1px solid var(--border);padding:16px;margin:12px 0;border-radius:3px}
 body[data-ops-view] legend{font-weight:bold}
 body[data-ops-view] details{margin:8px 0}

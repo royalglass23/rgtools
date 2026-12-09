@@ -12,8 +12,11 @@ export function GET() {
     const iconURL = new URL('/favicon-royalglass.png', config.baseUrl).toString()
     return Response.json({
       $schema: 'https://api.servicem8.com/api_1.0/addonsdk/manifest-schema/v1.json',
-      name: 'RGTools', version: '0.1.0', oauth: { scope: 'vendor' },
-      actions: [],
+      name: 'RGTools', version: config.quoteLinkEnabled ? '0.2.0' : '0.1.0', oauth: { scope: 'vendor' },
+      actions: config.quoteLinkEnabled ? [{
+        name: 'Get RGTools quote link', type: 'online', entity: 'job', iconURL,
+        event: 'ops_get_quote_link', location: 'modal',
+      }] : [],
       menuItems: [{ name: 'RGTools', type: 'addon', iconURL, event: 'ops_dashboard_menu' }],
     }, { headers })
   } catch {

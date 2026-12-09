@@ -25,6 +25,22 @@ describe('RGTools embedded client behaviour', () => {
   })
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+  it.each([true, false])('supports copying a tracked link with clipboard availability %s', async available => {
+    page('get-quote-link')
+    document.body.insertAdjacentHTML('beforeend', '<input id="tracked-link" readonly value="https://quotes.royalglass.co.nz/q/fictional"><button type="button" data-copy-quote-link>Copy link</button>')
+    const writeText = vi.fn()
+    if (available) writeText.mockResolvedValue(undefined)
+    else writeText.mockRejectedValue(new Error('Clipboard unavailable'))
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    window.eval(OPS_CLIENT_SCRIPT)
+    document.querySelector<HTMLButtonElement>('[data-copy-quote-link]')!.click()
+    await settle()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('https://quotes.royalglass.co.nz/q/fictional')
+    expect(document.querySelector('[data-ops-status]')?.textContent).toContain(available ? 'Quote link copied' : 'Ctrl+C')
+    if (!available) expect(document.activeElement?.id).toBe('tracked-link')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('posts the direct save to the form URL even when the action field shadows the DOM property', async () => {
     document.body.insertAdjacentHTML('beforeend', '<form action="http://localhost:3000/api/ops-dashboard/view" data-test-review><input type="hidden" name="session" value="signed-session"><input type="hidden" name="command" value="save-review"><input type="hidden" name="action" value="correct"><button>Save decision</button></form>')
     const form = document.querySelector<HTMLFormElement>('[data-test-review]')!

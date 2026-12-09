@@ -26,4 +26,15 @@ describe('the isolated RGTools manifest', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(JSON.stringify(manifest)).not.toContain('fictional-only')
   })
+  it('advertises Get RGTools quote link only when its independent switch is enabled', async () => {
+    vi.mocked(getOpsConfig).mockReturnValue({ enabled: true, quoteLinkEnabled: true, appSecret: 'fictional-only',
+      accountUuid: '11111111-1111-4111-8111-111111111111', baseUrl: 'https://www.rgtools.co.nz' })
+    const manifest = await GET().json()
+    expect(manifest.actions).toEqual([{
+      name: 'Get RGTools quote link', type: 'online', entity: 'job',
+      iconURL: 'https://www.rgtools.co.nz/favicon-royalglass.png', event: 'ops_get_quote_link', location: 'modal',
+    }])
+    expect(manifest.menuItems).toHaveLength(1)
+    expect(manifest.oauth).toEqual({ scope: 'vendor' })
+  })
 })

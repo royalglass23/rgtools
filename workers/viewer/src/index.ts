@@ -277,31 +277,37 @@ async function handleGate(code: string, request: Request, env: Env): Promise<Res
 }
 
 async function handlePdf(code: string, request: Request, env: Env, method: string): Promise<Response> {
-  const state = await loadQuote(code, env)
+  let state = await loadQuote(code, env)
+  let missingKey: string | null = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (state.status === 'missing' || state.status === 'archived') return emptyResponse(404)
+    if (state.status === 'expired') return jsonResponse({ error: 'expired' }, 410)
 
-  if (state.status === 'missing' || state.status === 'archived') return emptyResponse(404)
-  if (state.status === 'expired') return jsonResponse({ error: 'expired' }, 410)
+    if (state.quote.email_gate_enabled && state.quote.email_gate_has_recipients) {
+      if (!env.GATE_HMAC_SECRET) return emptyResponse(403)
+      const proof = parseCookieValue(request.headers.get('Cookie') ?? '', 'rg_gate')
+      const valid = proof != null && await verifyGateProof(proof, state.quote.id, env.GATE_HMAC_SECRET)
+      if (!valid) return emptyResponse(403)
+    }
 
-  if (state.quote.email_gate_enabled && state.quote.email_gate_has_recipients) {
-    if (!env.GATE_HMAC_SECRET) return emptyResponse(403)
-    const proof = parseCookieValue(request.headers.get('Cookie') ?? '', 'rg_gate')
-    const valid = proof != null && await verifyGateProof(proof, state.quote.id, env.GATE_HMAC_SECRET)
-    if (!valid) return emptyResponse(403)
+    const key = state.quote.pdf_storage_key
+    if (!key || key === missingKey) return emptyResponse(404)
+    const obj = await env.QUOTES_BUCKET.get(key)
+    if (obj) return new Response(method === 'HEAD' ? null : obj.body, {
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'inline',
+        'Cache-Control': 'private, no-store',
+      },
+    })
+
+    // A refresh can publish a new key and remove the old object after the first read.
+    if (attempt === 0) {
+      missingKey = key
+      state = await loadQuote(code, env)
+    }
   }
-
-  const pdfStorageKey = state.quote.pdf_storage_key
-  if (pdfStorageKey == null) return emptyResponse(404)
-
-  const obj = await env.QUOTES_BUCKET.get(pdfStorageKey)
-  if (obj == null) return emptyResponse(404)
-
-  return new Response(method === 'HEAD' ? null : obj.body, {
-    headers: {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': 'inline',
-      'Cache-Control': 'private, no-store',
-    },
-  })
+  return emptyResponse(404)
 }
 
 async function handleViewer(code: string, env: Env, method: string): Promise<Response> {

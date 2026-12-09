@@ -256,21 +256,36 @@ function quoteDetail(screen: Extract<OpsScreen, { view: 'quote-detail' }>, conte
   return `${navigation(context, back, 'Back to quotes')}<h1>${escape(quote.clientName)}</h1><p class="context-note">Read-only tracked quote details. Tracking signals do not confirm a sale.</p><div class="quote-detail-layout"><section><h2>Quote details</h2><dl class="values">${fields.map(([label, value]) => `<dt>${label}</dt><dd>${escape(supplied(value))}</dd>`).join('')}</dl></section><section>${engagement ? `<h2>Engagement</h2><dl class="values"><dt>Total opens</dt><dd>${engagement.totalOpens}</dd><dt>Unique viewers</dt><dd>${engagement.uniqueSessions}</dd><dt>Total time</dt><dd>${escape(formatDuration(engagement.totalTimeMs))}</dd><dt>Max scroll</dt><dd>${engagement.maxScrollDepth}%</dd><dt>Forwarding</dt><dd>${engagement.forwardingSuspected ? 'Suspected — not confirmed' : 'No signal'}</dd></dl>` : '<p>No engagement summary recorded.</p>'}</section></div><h2>Viewer sessions</h2>${table(['Device', 'Opens', 'Time', 'Max scroll', 'Last seen'], viewerRows, 'Quote viewer sessions')}<h2>Recent quote events</h2><p>Showing the latest ${Math.min(50, detail.events.length)} of ${detail.events.length} recorded events.</p>${table(['Time', 'Event', 'Device', 'Page', 'Duration'], eventRows, 'Quote events')}${detail.aiGuidance.aiSuggestion ? `<section><h2>Saved guidance — unreviewed</h2><p class="source-text">${escape(detail.aiGuidance.aiSuggestion.recommendedMove)}</p></section>` : ''}`
 }
 
+function getQuoteLink(screen: Extract<OpsScreen, { view: 'get-quote-link' }>, context: OpsRenderContext) {
+  const { state, message } = screen
+  const heading = `<h1>Get quote link</h1>${state.jobNumber ? `<p>ServiceM8 job ${escape(state.jobNumber)}</p>` : ''}${message ? `<p role="status">${escape(message)}</p>` : ''}`
+  if (state.kind === 'live') {
+    return heading + `<section><label for="tracked-link">Tracked quote link</label><input id="tracked-link" type="url" readonly value="${escape(state.link)}"><p>${state.expiresAt ? `Expires ${escape(quoteDate(state.expiresAt))}.` : 'This link has no expiry date.'}</p><button type="button" data-copy-quote-link>Copy link</button></section>`
+  }
+  if (state.kind === 'reactivation') {
+    return heading + `<p>This tracked link has expired or been archived. Reactivating it may make previously shared copies of the same URL work again.</p>${form(context, 'reactivate-quote-link', '', '<button type="submit">Reactivate tracked link</button>')}`
+  }
+  return heading + `<p>Use the quote PDF from this ServiceM8 job to create a tracked link.</p>${form(context, 'create-quote-link', '', '<button type="submit">Create tracked link</button>')}`
+}
+
 export function renderOpsScreen(screen: OpsScreen, context: OpsRenderContext): string {
   let action: URL
   try { action = new URL(context.actionUrl) } catch { throw new Error('Ops Dashboard requires its fixed absolute form endpoint.') }
   if (!['https://www.rgtools.co.nz', 'https://rgtools-git-dev-royalglass-debugs-projects.vercel.app'].includes(action.origin)
     || action.pathname !== '/api/ops-dashboard/view' || action.username || action.password || action.search || action.hash || /[\s\\]/.test(context.actionUrl)) throw new Error('Unapproved Ops Dashboard form endpoint.')
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(context.scriptNonce)) throw new Error('A bounded script nonce is required.')
-  const title = screen.view === 'home' ? 'RGTools' : screen.view === 'error' ? screen.title : screen.view === 'work-orders' ? 'Work Orders' : screen.view.startsWith('quote-') ? 'Quote Tracker' : 'Loss Review'
+  const title = screen.view === 'home' ? 'RGTools' : screen.view === 'error' ? screen.title : screen.view === 'work-orders' ? 'Work Orders' : screen.view === 'get-quote-link' ? 'Get quote link' : screen.view.startsWith('quote-') ? 'Quote Tracker' : 'Loss Review'
   const body = screen.view === 'home' ? `<ul class="dashboard-list">${OPS_DASHBOARDS.filter(entry => entry.id === 'work-orders' || (entry.id === 'loss-review' ? context.canReviewLosses : context.canTrackQuotes)).map(entry => `<li>${navigation(context, { view: entry.id }, entry.title)}<p>${escape(entry.description)}</p></li>`).join('')}</ul>`
-    : screen.view === 'quote-tracker' ? quoteOverview(screen, context) : screen.view === 'quote-list' ? quoteList(screen, context) : screen.view === 'quote-detail' ? quoteDetail(screen, context)
+    : screen.view === 'quote-tracker' ? quoteOverview(screen, context) : screen.view === 'quote-list' ? quoteList(screen, context) : screen.view === 'quote-detail' ? quoteDetail(screen, context) : screen.view === 'get-quote-link' ? getQuoteLink(screen, context)
     : screen.view === 'work-orders' ? workOrders(screen, context) : screen.view === 'loss-review' ? lossQueue(screen, context) : screen.view === 'loss-detail' ? lossDetail(screen, context) : `<h1>${escape(screen.title)}</h1><p role="alert">${escape(screen.message)}</p>`
   const current: OpsNavigation | null = screen.view === 'work-orders' || screen.view === 'loss-review' ? screen.navigation : screen.view === 'loss-detail' ? { view: 'loss-detail', jobUuid: screen.row.jobUuid, returnTo: screen.returnTo } : null
   const publicationVersion = 'publicationVersion' in screen ? screen.publicationVersion : null
   const sourceVersion = publicationVersion ?? (screen.view === 'work-orders' ? screen.latest?.publication.publicationId : screen.view === 'loss-review' ? screen.source?.publicationId : null) ?? ''
   const transport = current ? form(context, 'version', hidden('view', current.view === 'work-orders' ? 'work-orders' : 'loss-review'), '', '', ' hidden data-ops-version')
     + form(context, 'navigate', navigationFields(current), '', '', ' hidden data-ops-reload') : ''
-  const bootstrap = context.launchNavigation ? form(context, 'navigate', navigationFields(context.launchNavigation), '', '', ' hidden data-ops-bootstrap') : ''
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escape(title)}${title === 'RGTools' ? '' : ' · RGTools'}</title><link rel="stylesheet" href="https://platform.servicem8.com/sdk/1.0/sdk.css"><style>${OPS_STYLES}</style></head><body data-ops-view="${escape(screen.view)}" data-source-version="${escape(sourceVersion)}" data-session-expires-at="${escape(context.sessionExpiresAt)}"><p data-ops-status role="status" aria-live="polite"></p><main>${body}</main>${screen.view === 'home' ? '' : `<footer class="dashboard-footer"><nav aria-label="RGTools navigation">${navigation(context, { view: 'home' }, 'Home — RGTools')}</nav></footer>`}${transport}${bootstrap}<script nonce="${escape(context.scriptNonce)}">${OPS_CLIENT_SCRIPT}</script></body></html>`
+  const bootstrap = context.quoteLinkBootstrap ? form(context, 'show-quote-link', '', '', '', ' hidden data-ops-bootstrap')
+    : context.launchNavigation ? form(context, 'navigate', navigationFields(context.launchNavigation), '', '', ' hidden data-ops-bootstrap') : ''
+  const footer = screen.view === 'home' || screen.view === 'get-quote-link' ? ''
+    : `<footer class="dashboard-footer"><nav aria-label="RGTools navigation">${navigation(context, { view: 'home' }, 'Home — RGTools')}</nav></footer>`
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escape(title)}${title === 'RGTools' ? '' : ' · RGTools'}</title><link rel="stylesheet" href="https://platform.servicem8.com/sdk/1.0/sdk.css"><style>${OPS_STYLES}</style></head><body data-ops-view="${escape(screen.view)}" data-source-version="${escape(sourceVersion)}" data-session-expires-at="${escape(context.sessionExpiresAt)}"><p data-ops-status role="status" aria-live="polite"></p><main>${body}</main>${footer}${transport}${bootstrap}<script nonce="${escape(context.scriptNonce)}">${OPS_CLIENT_SCRIPT}</script></body></html>`
 }

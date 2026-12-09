@@ -26,7 +26,8 @@ const worker = {
       await sql`
         UPDATE quotes
         SET pdf_storage_key = NULL, archived_at = NOW(), updated_at = NOW()
-        WHERE id = ${quote.id}
+        WHERE id = ${quote.id} AND pdf_storage_key = ${quote.pdf_storage_key}
+          AND expires_at < NOW() AND archived_at IS NULL
       `
     }
 
