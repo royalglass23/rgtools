@@ -112,3 +112,54 @@ it('links attention to one system row and keeps the two Quote Tracker surfaces s
   expect(html).toContain('Work Orders · Publication available')
   expect(html).toContain('Reported issues are unavailable')
 })
+
+it('shows the automatic ServiceM8 callback failure and recovery without clearing a signed launch incident', async () => {
+  const failedAt = new Date(Date.now() - 60_000).toISOString()
+  const recoveredAt = new Date().toISOString()
+  const signedLaunch = operations.find(({ source }) => source === 'system-health.quote-tracker-servicem8.launch')!
+  vi.mocked(getSystemHealth).mockResolvedValue({
+    nativeConfiguration: 'Configured',
+    checks: [{
+      ...signedLaunch, status: 'Failing', detail: 'Create add-on session', lastChecked: new Date(failedAt), lastSuccess: undefined,
+      latestRun: 'abcd0000-0000-4000-8000-000000000001',
+    }],
+    timeline: [], recentRecoveries: [], changes: [],
+  })
+  vi.stubEnv('SYSTEM_HEALTH_MONITOR_URL', 'https://rg-system-health.example.workers.dev')
+  vi.stubEnv('SYSTEM_HEALTH_MONITOR_TOKEN', 'fictional-status-token-'.repeat(3))
+  const callback = (status: 'failing' | 'healthy') => {
+    const recovered = status === 'healthy'
+    const at = recovered ? recoveredAt : failedAt
+    return Response.json({
+      lastCompletedAt: at,
+      checks: [{
+        id: 'servicem8-launch', status, stage: 'servicem8-callback', checkedAt: at,
+        incidentSince: recovered ? null : failedAt, recoveredAt: recovered ? recoveredAt : null,
+      }],
+      recentEvents: [
+        ...(recovered ? [{ id: 'servicem8-launch', kind: 'recovered', stage: 'servicem8-callback', at: recoveredAt }] : []),
+        { id: 'servicem8-launch', kind: 'failed', stage: 'servicem8-callback', at: failedAt },
+      ],
+    })
+  }
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(callback('failing'))
+    .mockResolvedValueOnce(callback('healthy'))
+  vi.stubGlobal('fetch', request)
+  const renderPage = async () => renderToStaticMarkup(await SystemHealthPage({
+    searchParams: Promise.resolve({ system: 'quote-tracker' }),
+  }))
+  const attention = (html: string) => html.slice(html.indexOf('aria-label="Needs attention"'), html.indexOf('aria-label="Systems"'))
+
+  const failed = await renderPage()
+  expect(attention(failed)).toContain('Quote Tracker · ServiceM8 · Add-on launch preflight')
+  expect(attention(failed)).toContain('Check the ServiceM8 launch callback')
+  const recovered = await renderPage()
+  expect(attention(recovered)).not.toContain('Add-on launch preflight')
+  expect(attention(recovered)).toContain('Quote Tracker · ServiceM8 · Shared add-on launch')
+  expect(attention(recovered)).toContain('Create add-on session')
+  expect(recovered).toContain('Quote Tracker · ServiceM8 · Check the ServiceM8 launch callback')
+  expect(recovered).toContain(`dateTime="${recoveredAt}"`)
+  expect(request.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true)
+  vi.mocked(getSystemHealth).mockReset()
+})

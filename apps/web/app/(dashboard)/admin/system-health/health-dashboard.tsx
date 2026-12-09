@@ -159,6 +159,7 @@ export function HealthDashboard({ health, monitor, expanded }: {
                 <div className="grid gap-3 lg:grid-cols-2 lg:divide-x lg:divide-[var(--border-default)]">
                   <section aria-label="ServiceM8 checks" className="min-w-0 py-2 lg:pr-3">
                     <h3 className="font-semibold">ServiceM8</h3>
+                    <p className="pt-1 text-sm text-[var(--text-secondary)]">The automatic preflight checks the published menu and callback. Signed launches and embedded views have separate results.</p>
                     {health && <p className="pt-1 text-sm text-[var(--text-secondary)]">Add-on configuration · {health.nativeConfiguration}</p>}
                     <CheckList checks={serviceM8} />
                   </section>

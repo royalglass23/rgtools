@@ -24,8 +24,9 @@ const workflowGroups: Record<Workflow, { system: SystemId; surface?: string }> =
   neon: { system: 'neon' },
 }
 
-const automaticChecks: Record<IndependentCheck['id'], { system: SystemId; operation?: string; label?: string }> = {
+const automaticChecks: Record<IndependentCheck['id'], { system: SystemId; operation?: string; label?: string; surface?: string }> = {
   rgtools: { system: 'rgtools', label: 'Website' },
+  'servicem8-launch': { system: 'quote-tracker', surface: 'ServiceM8' },
   readiness: { system: 'rgtools', label: 'Application readiness' },
   calculator: { system: 'cost-calculator', operation: 'system-health.cost-calculator.page', label: 'Public calculator page' },
   pricing: { system: 'cost-calculator', operation: 'system-health.cost-calculator.pricing' },
@@ -36,7 +37,7 @@ const automaticChecks: Record<IndependentCheck['id'], { system: SystemId; operat
 }
 
 const manualOperations = new Set(Object.values(automaticChecks).flatMap(({ operation }) => operation ? [operation] : []))
-const reachabilityChecks = new Set<IndependentCheck['id']>(['rgtools', 'calculator', 'viewer', 'tracker'])
+const reachabilityChecks = new Set<IndependentCheck['id']>(['rgtools', 'servicem8-launch', 'calculator', 'viewer', 'tracker'])
 
 type Status = Exclude<SystemHealth['checks'][number]['status'], 'Unknown'> | 'Unverified'
 type Evidence = {
@@ -103,7 +104,7 @@ export function dashboardChecks(health: SystemHealth | null, monitor: Independen
       (manual.status !== 'Unverified' && (manual.checkedAt?.getTime() ?? -Infinity) > (automatic.checkedAt?.getTime() ?? -Infinity))
     )
     checks.set(id, {
-      id, system: config.system, label: config.label ?? old?.label ?? check.label,
+      id, system: config.system, surface: config.surface, label: config.label ?? old?.label ?? check.label,
       current: useManual ? manual : automatic,
       other: useManual ? automatic : manual,
     })
@@ -115,7 +116,7 @@ export function dashboardHistory(health: SystemHealth | null, monitor: Independe
   const external = 'recentEvents' in monitor ? monitor.recentEvents.map((event) => {
     const check = automaticChecks[event.id]
     return {
-      id: `automatic.${event.id}.${event.kind}.${event.at}`, system: check.system, surface: undefined,
+      id: `automatic.${event.id}.${event.kind}.${event.at}`, system: check.system, surface: check.surface,
       stage: event.stage, recovered: event.kind === 'recovered', time: new Date(event.at),
       source: 'Automatic check', runId: undefined,
     }

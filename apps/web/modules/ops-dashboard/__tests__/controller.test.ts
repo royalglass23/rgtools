@@ -272,14 +272,31 @@ describe('Get quote link on a signed ServiceM8 job', () => {
 
 describe('native callback transport', () => {
   it('reports a verified native Home launch failure and recovery independently of quote views', async () => {
-    const consume = vi.fn().mockRejectedValueOnce(new Error('private session store failure')).mockResolvedValueOnce(true)
+    const consume = vi.fn().mockRejectedValueOnce(new Error('private session store failure'))
+      .mockRejectedValueOnce(new Error('unrelated staff session failure')).mockResolvedValue(true)
     const recordWorkflow = vi.fn<OpsDependencies['recordWorkflow']>(async () => undefined)
-    const { handlers } = fixture({ verifyLaunch: verifyOpsLaunch, consume, recordWorkflow })
+    const canTrackQuotes = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const createQuoteLink = vi.fn()
+    const { deps, handlers } = fixture({ verifyLaunch: verifyOpsLaunch, consume, recordWorkflow, canTrackQuotes, createQuoteLink, render: renderOpsScreen })
     const failure = await handlers.launch(launchRequest(signedNativeEvent()))
     expect(failure.status).toBe(503)
     expect(await failure.text()).not.toContain('private')
     expect((await handlers.launch(launchRequest(signedNativeEvent({}, 'invalid')))).status).toBe(403)
-    expect((await handlers.launch(launchRequest(signedNativeEvent({ jti: 'fictional-recovery' })))).status).toBe(200)
+    const unrelatedFailure = await handlers.launch(launchRequest(signedNativeEvent({ jti: 'fictional-no-quote-access-failure' })))
+    expect(unrelatedFailure.status).toBe(503)
+    expect(recordWorkflow).toHaveBeenCalledTimes(1)
+
+    const unrelatedHome = await handlers.launch(launchRequest(signedNativeEvent({ jti: 'fictional-no-quote-access' })))
+    expect(unrelatedHome.status).toBe(200)
+    expect((await unrelatedHome.json()).eventResponse).not.toContain('value="quote-tracker"')
+    expect(recordWorkflow).toHaveBeenCalledTimes(1)
+
+    const recovery = await handlers.launch(launchRequest(signedNativeEvent({ jti: 'fictional-recovery' })))
+    expect(recovery.status).toBe(200)
+    expect((await recovery.json()).eventResponse).toContain('value="quote-tracker"')
+    expect(deps.createQuoteLink).not.toHaveBeenCalled()
+    expect(deps.save).not.toHaveBeenCalled()
+    expect(deps.refresh).not.toHaveBeenCalled()
     expect(recordWorkflow.mock.calls).toEqual([
       [{ workflow: 'quote-tracker-servicem8', stage: 'launch-session', outcome: 'failed', runId: expect.any(String) }],
       [{ workflow: 'quote-tracker-servicem8', stage: 'launch-render', outcome: 'succeeded', runId: expect.any(String) }],

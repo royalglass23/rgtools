@@ -208,6 +208,7 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
         const actor = await deps.actor(launch.staffUuid)
         if (!actor) throw new AccessError()
         const canTrackQuotes = await deps.canTrackQuotes(actor.id)
+        if (!canTrackQuotes) launchRun = undefined
         if (launch.eventName === 'ops_get_quote_link') {
           requireView(actor, 'quote-tracker', canTrackQuotes)
           if (!await deps.consume(launch.replayId, actor)) return quoteLaunchError('Open Get quote link again from ServiceM8.')
