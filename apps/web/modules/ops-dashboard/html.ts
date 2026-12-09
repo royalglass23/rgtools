@@ -260,10 +260,14 @@ function getQuoteLink(screen: Extract<OpsScreen, { view: 'get-quote-link' }>, co
   const { state, message } = screen
   const heading = `<h1>Get quote link</h1>${state.jobNumber ? `<p>ServiceM8 job ${escape(state.jobNumber)}</p>` : ''}${message ? `<p role="status">${escape(message)}</p>` : ''}`
   if (state.kind === 'live') {
-    return heading + `<section><label for="tracked-link">Tracked quote link</label><input id="tracked-link" type="url" readonly value="${escape(state.link)}"><p>${state.expiresAt ? `Expires ${escape(quoteDate(state.expiresAt))}.` : 'This link has no expiry date.'}</p><button type="button" data-copy-quote-link>Copy link</button></section>`
+    return heading + (state.warning ? `<p role="status">${escape(state.warning)}</p>` : '') + `<section><label for="tracked-link">Tracked quote link</label><input id="tracked-link" type="url" readonly value="${escape(state.link)}"><p>${state.expiresAt ? `Expires ${escape(quoteDate(state.expiresAt))}.` : 'This link has no expiry date.'}</p><button type="button" data-copy-quote-link>Copy link</button></section>`
   }
+  if (state.kind === 'blocked') return heading + `<p role="status">${escape(state.message)}</p>`
   if (state.kind === 'reactivation') {
     return heading + `<p>This tracked link has expired or been archived. Reactivating it may make previously shared copies of the same URL work again.</p>${form(context, 'reactivate-quote-link', '', '<button type="submit">Reactivate tracked link</button>')}`
+  }
+  if (screen.proposalPilot) {
+    return heading + `<p>Create the protected R260208 proposal review link. Internal use only.</p>${form(context, 'create-quote-link', '', '<button type="submit">Generate quote and create link</button>')}`
   }
   if (screen.generationAllowed) {
     return heading + `<p>RGTools uses the job diary’s quote PDF when available. Otherwise it generates a PDF from saved billing items using the default ServiceM8 quote template.</p>${form(context, 'create-quote-link', '', '<button type="submit">Generate quote and create link</button>')}`
