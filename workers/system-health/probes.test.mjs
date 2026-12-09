@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { probeAll, probeScheduled, PROBE_IDS } from './probes.mjs'
+
+const fixtureDatabase = new URL('postgresql://ep-fixture-123.c-4.us-east-1.aws.neon.tech/fixture?sslmode=require')
+fixtureDatabase.username = 'fixture'
+fixtureDatabase.password = randomUUID()
 
 const env = {
   RGTOOLS_READINESS_SECRET: 'fixture-readiness-not-production-opaque-token',
   R2_API_TOKEN: 'fixture-r2-not-production-opaque-token',
   R2_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
   R2_BUCKET: 'fixture-quotes',
-  NEON_PROBE_URL: 'postgresql://fixture:synthetic@ep-fixture-123.c-4.us-east-1.aws.neon.tech/fixture?sslmode=require',
+  NEON_PROBE_URL: fixtureDatabase.href,
 }
 
 const routeById = {
@@ -149,8 +154,9 @@ test('Neon down does not mark the RGTools login endpoint unavailable', async () 
 
 test('missing and rejected credentials have a different outcome from service failure', async () => {
   const missing = fixture()
-  const invalidDsn = 'postgresql://fixture:synthetic@ep-fixture.us-east-1.aws.neon.tech.example.com/fixture'
-  const unconfigured = await probeAll({ NEON_PROBE_URL: invalidDsn }, missing.fetcher)
+  const invalidDsn = new URL(fixtureDatabase)
+  invalidDsn.hostname += '.example.com'
+  const unconfigured = await probeAll({ NEON_PROBE_URL: invalidDsn.href }, missing.fetcher)
   assert.deepEqual(unconfigured.filter(({ status }) => status === 'unverified').map(({ stage }) => stage), [
     'readiness-config', 'r2-config', 'neon-config',
   ])
