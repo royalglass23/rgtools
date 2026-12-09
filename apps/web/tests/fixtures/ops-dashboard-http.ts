@@ -113,7 +113,7 @@ globalThis.fetch = async (input, init) => {
     const headers = new Headers(init.headers);
     assert.equal(headers.get('accept'), 'application/octet-stream');
     assert.equal(headers.get('content-type'), 'application/json');
-    assert.equal(headers.get('x-api-key'), 'fictional-rg420-read-only');
+    assert.equal(headers.get('x-api-key'), 'fictional-rg420-full-access');
     assert.deepEqual(JSON.parse(init.body), {
       objectType: 'Job', objectUUID: generatedQuoteJob, templateType: 'Quote', outputFormat: 'pdf', storeToDiary: false,
     });
@@ -206,7 +206,7 @@ async function main() {
       OPS_DASHBOARD_APP_SECRET: appSecret, OPS_DASHBOARD_ACCOUNT_UUID: accountUuid, OPS_DASHBOARD_BASE_URL: publicOrigin,
       OPS_DASHBOARD_APP_ID: 'fictional-ops-app', KANBAN_BOT_WEBHOOK_URL: '', KANBAN_LOSS_REVIEW_READ_SECRET: readSecret,
       STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: storageDir, VIEWER_BASE_URL: viewerOrigin,
-      SERVICEM8_API_BASE_URL: `${mockServiceM8Origin}/api_1.0`, SERVICEM8_API_KEY: 'fictional-rg420-read-only', SERVICEM8_API_KEY_FULL: '' },
+      SERVICEM8_API_BASE_URL: `${mockServiceM8Origin}/api_1.0`, SERVICEM8_API_KEY: 'fictional-rg420-read-only', SERVICEM8_API_KEY_FULL: 'fictional-rg420-full-access' },
   })
   const request = (route: string, options: RequestInit = {}) => fetch(base + route, { ...options, redirect: 'manual' })
   function token(staff = linkedStaff, jti = randomUUID(), age = 0, eventName = 'ops_dashboard_menu', job?: string) {
