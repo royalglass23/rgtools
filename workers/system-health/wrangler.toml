@@ -1,0 +1,19 @@
+name = "rg-system-health"
+main = "index.mjs"
+compatibility_date = "2026-11-20"
+workers_dev = true
+preview_urls = false
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[durable_objects.bindings]]
+name = "MONITOR"
+class_name = "Monitor"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Monitor"]
+
+# Generate a private deployment copy and add the ALERT_EMAIL send binding
+# with its sole verified destination before deploying. See README.md.

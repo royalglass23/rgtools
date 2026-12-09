@@ -25,6 +25,12 @@ The dashboard combines workflow results with current checks and recent incidents
 
 Configure `SYSTEM_HEALTH_MONITOR_URL` with the Worker origin and store `SYSTEM_HEALTH_MONITOR_TOKEN` as a server-only secret. The status panel flags results as stale after 45 minutes without a completed round. The Worker checks Neon and calculator pricing hourly and runs the other endpoint checks every 15 minutes.
 
+## Quote Tracker inside ServiceM8
+
+The automatic **Add-on launch preflight** runs every 15 minutes. It reads the published manifest, checks for the RGTools menu entry, and sends OPTIONS to confirm the launch callback advertises POST. The dashboard identifies the failed step and records when the preflight recovers. Deploy the dashboard support before enabling the new Worker check so the dashboard can recognise its check ID. After enabling the Worker, retain that dashboard support during rollbacks because the Worker persists its results.
+
+The **Shared add-on launch** and embedded views use genuine signed ServiceM8 requests. A successful shared launch provides Quote Tracker evidence when the staff member has access to Quote Tracker. Launch-session errors, rendering errors, and embedded overview errors have their own stages. Preflight recovery only closes the preflight incident. Verifying a native launch and the embedded overview requires an eligible ServiceM8 staff session.
+
 ## Monitoring settings
 
 - Set `SYSTEM_HEALTH_WORK_ORDERS_MAX_AGE_MINUTES` to the agreed maximum age of a successful publication. Without a configured threshold, Work Orders is treated as on demand. Set `SYSTEM_HEALTH_WORK_ORDERS_PAUSED=true` for an intentional pause.

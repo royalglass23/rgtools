@@ -1,5 +1,6 @@
 const CHECK_LABELS = {
   rgtools: 'RGTools website',
+  'servicem8-launch': 'Add-on launch preflight',
   readiness: 'RGTools readiness',
   calculator: 'Cost Calculator page',
   pricing: 'Published pricing',
@@ -11,6 +12,11 @@ const CHECK_LABELS = {
 
 const STAGES: Record<CheckId, Readonly<Record<string, string>>> = {
   rgtools: { 'rgtools-http': 'Load RGTools sign-in page' },
+  'servicem8-launch': {
+    'servicem8-manifest': 'Read the ServiceM8 add-on manifest',
+    'servicem8-menu': 'Find the RGTools menu entry',
+    'servicem8-callback': 'Check the ServiceM8 launch callback',
+  },
   readiness: { 'readiness-config': 'Configure readiness token', 'readiness-access': 'Authorize readiness check', 'readiness-http': 'Read application readiness' },
   calculator: { 'calculator-page': 'Read calculator page' },
   pricing: { 'pricing-read': 'Read fresh published pricing' },
