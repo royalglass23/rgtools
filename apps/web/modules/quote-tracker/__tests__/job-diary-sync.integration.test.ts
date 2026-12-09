@@ -2,7 +2,7 @@
 
 import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { quotes, quoteEvents, quoteDiaryNotes, quoteDiaryRevisions } from '@rgtools/db/schema'
+import { quotes, quoteEvents, quoteDiaryNotes, quoteDiaryRevisions, quoteEngagement } from '@rgtools/db/schema'
 import { db } from '@/lib/db'
 import type { ServiceM8FetchRequest } from '@/lib/servicem8/client'
 import { syncQuoteJobDiary } from '../job-diary-sync'
@@ -69,20 +69,25 @@ describe.skipIf(!process.env.RG421_TEST_DATABASE_URL)('scheduled quote diary del
         await db.update(quoteDiaryRevisions).set({ revisionAt: revision[index] }).where(eq(quoteDiaryRevisions.quoteId, id))
       }
       const [activeRevision] = await db.select().from(quoteDiaryRevisions).where(eq(quoteDiaryRevisions.quoteId, activeId))
-      const events: Pick<typeof quoteEvents.$inferInsert, 'quoteId' | 'eventType' | 'createdAt' | 'scrollDepth' | 'durationMs'>[] = [
+      await db.insert(quoteEngagement).values({ quoteId: activeId, forwardingSuspected: true })
+      const events: Pick<typeof quoteEvents.$inferInsert, 'quoteId' | 'eventType' | 'createdAt' | 'scrollDepth' | 'durationMs' | 'pageNumber'>[] = [
         { quoteId: activeId, eventType: 'open', createdAt: at(1_000) },
-        { quoteId: activeId, eventType: 'scroll', createdAt: at(2_000), scrollDepth: 40 },
-        { quoteId: activeId, eventType: 'close', createdAt: at(3_000), durationMs: 33_000 },
-        { quoteId: activeId, eventType: 'open', createdAt: at(4_000) },
+        { quoteId: activeId, eventType: 'page_view', createdAt: at(2_000), pageNumber: 1, durationMs: 12_000 },
+        { quoteId: activeId, eventType: 'scroll', createdAt: at(3_000), scrollDepth: 40 },
+        { quoteId: activeId, eventType: 'page_view', createdAt: at(4_000), pageNumber: 2, durationMs: 21_000 },
+        { quoteId: activeId, eventType: 'close', createdAt: at(5_000), durationMs: 33_000 },
+        { quoteId: activeId, eventType: 'open', createdAt: at(6_000) },
+        { quoteId: activeId, eventType: 'open', createdAt: at(7_000) },
+        { quoteId: activeId, eventType: 'open', createdAt: at(8_000) },
       ]
       await db.insert(quoteEvents).values(events.map(event => ({
-        ...event, deviceType: 'desktop', ipHash: 'fixture', sessionId: crypto.randomUUID(),
+        ...event, deviceType: 'desktop', ipHash: event.createdAt >= at(7_000) ? 'fixture-other' : 'fixture', sessionId: crypto.randomUUID(),
         pdfRevisionFingerprint: activeRevision.pdfFingerprint,
       })))
 
       const scope = { jobUuid: jobs[0] }
       const first = await syncQuoteJobDiary(start, scope, { request, now: at(3 * day) })
-      expect(first).toEqual({ queued: 4, delivered: 0, failed: 1 })
+      expect(first).toEqual({ queued: 5, delivered: 0, failed: 1 })
       expect(await syncQuoteJobDiary(start, { allJobs: true }, { request, now: at(3 * day) }))
         .toEqual({ queued: 1, delivered: 1, failed: 0 })
       // Simulate a pending note from another scope. The pilot must leave it queued.
@@ -93,7 +98,10 @@ describe.skipIf(!process.env.RG421_TEST_DATABASE_URL)('scheduled quote diary del
       const rows = Array.from(records.values())
       expect(rows.filter(note => note.related_object_uuid === jobs[0]).map(note => note.note.split('\n')[0])).toEqual([
         'RGTools Quote Tracker · First open', 'RGTools Quote Tracker · Cold', 'RGTools Quote Tracker · Warm', 'RGTools Quote Tracker · Hot',
+        'RGTools Quote Tracker · Suspected forwarding',
       ])
+      expect(rows.find(note => note.note.includes('· Warm'))?.note).toContain('Pages viewed (active time): p1 12s.')
+      expect(rows.find(note => note.note.includes('· Hot'))?.note).toContain('Pages viewed (active time): p1 12s, p2 21s.')
       expect(rows.find(note => note.related_object_uuid === jobs[1])?.note).toContain('still unopened three days')
       expect(rows.some(note => note.related_object_uuid === jobs[2])).toBe(false)
       expect(await syncQuoteJobDiary(start, scope, { request, now: at(3 * day + 32 * 60_000) })).toEqual({ queued: 0, delivered: 0, failed: 0 })

@@ -47,7 +47,7 @@ async function collectNotes(enabledAt: Date, until: Date, jobUuid?: string) {
     const viewerEvents = await tx.select({
       quoteId: quoteEvents.quoteId, id: quoteEvents.id, createdAt: quoteEvents.createdAt,
       eventType: quoteEvents.eventType, deviceType: quoteEvents.deviceType,
-      scrollDepth: quoteEvents.scrollDepth, durationMs: quoteEvents.durationMs,
+      scrollDepth: quoteEvents.scrollDepth, durationMs: quoteEvents.durationMs, pageNumber: quoteEvents.pageNumber,
       pdfRevisionFingerprint: quoteEvents.pdfRevisionFingerprint,
       recordedIpHash: sql<string | null>`nullif(${quoteEvents.ipHash}, ${unknownIpHash})`,
     }).from(quoteEvents)

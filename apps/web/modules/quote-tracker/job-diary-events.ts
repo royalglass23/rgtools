@@ -1,4 +1,5 @@
 import { computeStatusTag, ENGAGEMENT_THRESHOLDS as thresholds, QUOTE_DEAD_AFTER_MS, type EngagementData, type StatusTag } from './score'
+import { formatDuration } from './presentation'
 
 export type DiaryViewerEvent = {
   id: string
@@ -6,6 +7,7 @@ export type DiaryViewerEvent = {
   eventType: string
   deviceType: string | null
   durationMs: number | null
+  pageNumber: number | null
   scrollDepth: number | null
   recordedIpHash: string | null
   pdfRevisionFingerprint: string | null
@@ -54,6 +56,7 @@ export function quoteDiaryEvents(input: {
   const openedDays = new Set<string>()
   const devices = new Set<string>()
   const IPs = new Set<string>()
+  const pageTimes = new Map<number, number | null>()
   const data: EngagementData = {
     createdAt: revisionAt, totalOpens: 0, totalTimeMs: 0, maxScrollDepth: 0,
     uniqueSessions: 0, uniqueDevices: 0, forwardingSuspected: false, hasCta: false, hasReturnVisit: false,
@@ -70,7 +73,10 @@ export function quoteDiaryEvents(input: {
     const status = computeStatusTag(data, at.getTime())
     if ((status === 'cold' && data.totalOpens === 0) || status === lastStatus) return
     lastStatus = status
-    record(`${key}/status/${status}`, status[0].toUpperCase() + status.slice(1), statusReason(status, data, action), at)
+    const pages = [...pageTimes.entries()].sort(([left], [right]) => left - right)
+      .map(([page, ms]) => `p${page} ${ms === null ? '(time not recorded)' : ms > 0 && ms < 1000 ? '<1s' : formatDuration(ms)}`)
+    const pageDetail = pages.length ? `Pages viewed (active time): ${pages.join(', ')}.` : 'No page views recorded yet.'
+    record(`${key}/status/${status}`, status[0].toUpperCase() + status.slice(1), `${statusReason(status, data, action)}\n${pageDetail}`, at)
   }
 
   // Events are supplied in database order by (created_at, id).
@@ -90,7 +96,13 @@ export function quoteDiaryEvents(input: {
       if (event.deviceType) devices.add(event.deviceType)
       data.uniqueDevices = devices.size
       data.hasReturnVisit = openedDays.size >= 2
-      data.forwardingSuspected ||= forwardingSuspected && IPs.size >= 2
+      if (!data.forwardingSuspected && forwardingSuspected && IPs.size >= 2) {
+        data.forwardingSuspected = true
+        record('forwarding', 'Suspected forwarding', 'The link may have been shared. RGTools recorded viewing activity from more than one network address.', event.createdAt)
+      }
+    } else if (event.eventType === 'page_view' && event.pageNumber !== null && event.pageNumber > 0) {
+      const previous = pageTimes.get(event.pageNumber) ?? null
+      pageTimes.set(event.pageNumber, event.durationMs === null ? previous : (previous ?? 0) + event.durationMs)
     } else if (event.eventType === 'scroll') {
       data.maxScrollDepth = Math.max(data.maxScrollDepth, event.scrollDepth ?? 0)
     } else if (event.eventType === 'close') {
