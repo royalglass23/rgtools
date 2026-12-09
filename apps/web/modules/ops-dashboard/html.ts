@@ -265,6 +265,9 @@ function getQuoteLink(screen: Extract<OpsScreen, { view: 'get-quote-link' }>, co
   if (state.kind === 'reactivation') {
     return heading + `<p>This tracked link has expired or been archived. Reactivating it may make previously shared copies of the same URL work again.</p>${form(context, 'reactivate-quote-link', '', '<button type="submit">Reactivate tracked link</button>')}`
   }
+  if (screen.generationAllowed) {
+    return heading + `<p>RGTools uses the job diary’s quote PDF when available. Otherwise it generates a PDF from saved billing items using the default ServiceM8 quote template.</p>${form(context, 'create-quote-link', '', '<button type="submit">Generate quote and create link</button>')}`
+  }
   return heading + `<p>Use the quote PDF from this ServiceM8 job to create a tracked link.</p>${form(context, 'create-quote-link', '', '<button type="submit">Create tracked link</button>')}`
 }
 

@@ -3,11 +3,11 @@
 // Centralises auth + base-URL handling so both the leads and quote-tracker
 // modules talk to ServiceM8 the same way. The `X-API-Key` (static account key)
 // can read jobs/companies/attachments and download attachment files, which is
-// all the quote-pull flow needs. On-demand document generation
-// (`platform_produce_document`) requires an OAuth app with the `manage_jobs`
-// scope and is intentionally NOT implemented here (see plan, Phase 2).
+// all the quote-pull flow needs. The native quote link can also request a
+// document response without storing it in the ServiceM8 job diary.
 
 const SERVICEM8_BASE = 'https://api.servicem8.com/api_1.0'
+const SERVICEM8_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export type ServiceM8JsonResponse = {
   ok: boolean
@@ -427,6 +427,8 @@ export type QuoteJobMeta = {
   subtotalExGst: number
   /** subtotal × (1 + GST). */
   totalIncGst: number
+  /** Null when the source cannot confirm the saved billing list. */
+  savedBilling: { count: number; totalIncGst: number } | null
   jobAddress: string | null
   companyUuid: string | null
   /** Company name, resolved via company_uuid. */
@@ -466,13 +468,19 @@ export async function getJobMaterialsSubtotal(
   jobUuid: string,
   request: ServiceM8FetchRequest = createServiceM8RequestFromEnv(),
 ): Promise<number> {
+  return (await readJobBilling(jobUuid, request)).subtotal
+}
+
+async function readJobBilling(jobUuid: string, request: ServiceM8FetchRequest) {
   const res = await request(`/jobmaterial.json${odataFilter(`job_uuid eq '${escapeOdataString(jobUuid)}'`)}`)
-  if (!res.ok) return 0
+  if (!res.ok) return { subtotal: 0, count: null }
   const rows = await res.json()
-  if (!Array.isArray(rows)) return 0
-  return (rows as ServiceM8MaterialRecord[])
-    .filter((m) => String(m.active) === '1')
-    .reduce((sum, m) => sum + (Number(m.price) || 0) * (Number(m.quantity) || 0), 0)
+  if (!Array.isArray(rows)) return { subtotal: 0, count: null }
+  const active = (rows as (ServiceM8MaterialRecord | null)[])
+    .filter((row): row is ServiceM8MaterialRecord => String(row?.active) === '1')
+  const subtotal = active.reduce((sum, row) => sum + (Number(row.price) || 0) * (Number(row.quantity) || 0), 0)
+  const complete = !res.headers?.get('x-next-cursor') && rows.every(row => ['0', '1'].includes(String(row?.active)))
+  return { subtotal, count: complete ? active.length : null }
 }
 
 type ServiceM8JobRecord = {
@@ -937,9 +945,11 @@ export async function getJobQuoteMeta(
 
   // Real quote total = sum of line items + GST. Fall back to total_invoice_amount
   // (set once invoiced) only when there are no line items.
-  const subtotalExGst = await getJobMaterialsSubtotal(jobUuid, request)
+  const billing = await readJobBilling(jobUuid, request)
+  const subtotalExGst = billing.subtotal
+  const billingTotalIncGst = subtotalExGst * (1 + GST_RATE)
   const totalIncGst = subtotalExGst > 0
-    ? subtotalExGst * (1 + GST_RATE)
+    ? billingTotalIncGst
     : Number(job.total_invoice_amount ?? 0)
 
   return {
@@ -950,6 +960,7 @@ export async function getJobQuoteMeta(
     quoteValue: totalIncGst > 0 ? totalIncGst.toFixed(2) : null,
     subtotalExGst,
     totalIncGst,
+    savedBilling: billing.count === null ? null : { count: billing.count, totalIncGst: billingTotalIncGst },
     jobAddress: job.job_address ?? null,
     companyUuid,
     clientName,
@@ -1037,6 +1048,15 @@ export type QuoteAttachment = QuoteAttachmentRecord & {
   bytes: ArrayBuffer
 }
 
+function isClassifiableAttachment(row: ServiceM8AttachmentRecord | null, jobUuid: string): boolean {
+  if (String(row?.active) === '0') return true
+  if (!row || String(row.active) !== '1' || typeof row.uuid !== 'string' || !SERVICEM8_UUID.test(row.uuid)) return false
+  if (row.related_object_uuid != null && (typeof row.related_object_uuid !== 'string'
+    || row.related_object_uuid.toLowerCase() !== jobUuid.toLowerCase())) return false
+  if (row.attachment_source != null && typeof row.attachment_source !== 'string') return false
+  return row.attachment_source !== 'QUOTE' || typeof row.file_type === 'string' && row.file_type.trim() !== ''
+}
+
 /** Fetch one attachment record by UUID. Used by webhooks so payload fields are not trusted. */
 export async function getAttachmentRecord(
   attachmentUuid: string,
@@ -1056,10 +1076,14 @@ export async function getAttachmentRecord(
 export async function findQuoteAttachmentRecord(
   jobUuid: string,
   request: ServiceM8FetchRequest = createServiceM8RequestFromEnv(),
+  requireCompleteList = false,
 ): Promise<QuoteAttachmentRecord | null> {
   const res = await request(`/attachment.json${odataFilter(`related_object_uuid eq '${escapeOdataString(jobUuid)}'`)}`)
   if (!res.ok) throw new Error(`ServiceM8 attachment list failed with HTTP ${res.status}`)
   const list = await res.json()
+  if (requireCompleteList && (!Array.isArray(list) || list.some(row => !isClassifiableAttachment(row, jobUuid)))) {
+    throw new Error('ServiceM8 returned an invalid attachment list')
+  }
   const rows: ServiceM8AttachmentRecord[] = Array.isArray(list) ? list : []
 
   const attachment = rows
@@ -1071,7 +1095,10 @@ export async function findQuoteAttachmentRecord(
     )
     .sort((a, b) => String(b.edit_date ?? '').localeCompare(String(a.edit_date ?? '')))[0]
 
-  if (!attachment?.uuid) return null
+  if (!attachment?.uuid) {
+    if (requireCompleteList && res.headers?.get('x-next-cursor')) throw new Error('ServiceM8 returned an incomplete attachment list')
+    return null
+  }
   return {
     uuid: attachment.uuid,
     name: attachment.attachment_name ?? null,
@@ -1129,11 +1156,60 @@ export async function downloadAttachmentFile(
 export async function getQuoteAttachmentPdf(
   jobUuid: string,
   request: ServiceM8FetchRequest = createServiceM8RequestFromEnv(),
+  requireCompleteList = false,
 ): Promise<QuoteAttachment | null> {
-  const record = await findQuoteAttachmentRecord(jobUuid, request)
+  const record = await findQuoteAttachmentRecord(jobUuid, request, requireCompleteList)
   if (!record) return null
   const bytes = await downloadAttachmentFile(record.uuid)
   return { ...record, bytes }
+}
+
+const MAX_GENERATED_QUOTE_PDF_BYTES = 15 * 1024 * 1024
+
+/** Return a PDF from the account's default Quote template, or null if this credential lacks permission. */
+export async function produceQuotePdf(jobUuid: string): Promise<Buffer | null> {
+  if (!SERVICEM8_UUID.test(jobUuid)) throw new Error('Invalid ServiceM8 job UUID')
+  const base = serviceM8BaseUrl()
+  if (base !== SERVICEM8_BASE && base !== 'https://servicem8.rg420.invalid/api_1.0') {
+    throw new Error('Unsupported ServiceM8 document origin')
+  }
+  const url = new URL('/platform_produce_document', base)
+  const response = await fetch(url.href, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS),
+    headers: { 'X-API-Key': getServiceM8ApiKey(), Accept: 'application/octet-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf', storeToDiary: false }),
+  })
+
+  const reader = response.body?.getReader()
+  try {
+    if (response.status === 401 || response.status === 403) return null
+    if (response.status !== 200 || !reader) throw new Error('ServiceM8 could not produce the quote PDF')
+    const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+    if (contentType !== 'application/pdf' && contentType !== 'application/octet-stream') throw new Error('ServiceM8 returned an invalid PDF')
+    if (Number(response.headers.get('content-length')) > MAX_GENERATED_QUOTE_PDF_BYTES) {
+      throw new Error('ServiceM8 quote PDF exceeds the size limit')
+    }
+
+    const chunks: Uint8Array[] = []
+    let length = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > MAX_GENERATED_QUOTE_PDF_BYTES) throw new Error('ServiceM8 quote PDF exceeds the size limit')
+      chunks.push(value)
+    }
+
+    const pdf = Buffer.concat(chunks, length)
+    if (pdf.subarray(0, 5).toString('ascii') !== '%PDF-' || !pdf.subarray(-1024).toString('ascii').trimEnd().endsWith('%%EOF')) {
+      throw new Error('ServiceM8 returned an invalid PDF')
+    }
+    return pdf
+  } finally {
+    await reader?.cancel().catch(() => undefined)
+  }
 }
 
 /** True when `rec` represents a quote PDF newer than the baseline snapshot. */

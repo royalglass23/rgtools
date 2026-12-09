@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createServiceM8RequestFromEnv,
   createServiceM8WriteRequestFromEnv,
+  findQuoteAttachmentRecord,
   getCompanyContact,
   getJobConversationSnapshotHistory,
   getJobContact,
   getJobLookupByNumber,
   getJobNotesAndEmails,
   getJobQuoteMeta,
+  produceQuotePdf,
   resolveJobUuid,
   ServiceM8RateLimitError,
   ServiceM8AttachmentTimeoutError,
@@ -20,6 +22,27 @@ import {
   withServiceM8Retry,
   type ServiceM8FetchRequest,
 } from '../client'
+
+describe('confirming Diary quote PDF absence', () => {
+  const jobUuid = '7106dc99-8b88-4db9-8a2e-1854b1ee9e88'
+
+  it.each([
+    [{}],
+    [{ active: 1, attachment_source: 'QUOTE', file_type: 'application/pdf' }],
+    [{ active: 1, attachment_source: 'QUOTE', uuid: '7106dc99-8b88-4db9-8a2e-1854b1ee9e89' }],
+    [{ active: 1, attachment_source: { kind: 'QUOTE' }, file_type: 'application/pdf', uuid: '7106dc99-8b88-4db9-8a2e-1854b1ee9e89' }],
+    [{ active: 1, attachment_source: 'QUOTE', file_type: 'application/pdf', uuid: ['7106dc99-8b88-4db9-8a2e-1854b1ee9e89'] }],
+  ])('rejects ambiguous attachment records before reporting no PDF', async (record) => {
+    await expect(findQuoteAttachmentRecord(jobUuid, async () => Response.json([record]), true))
+      .rejects.toThrow('invalid attachment list')
+  })
+
+  it('confirms ordinary uploaded attachments do not count as a Diary quote PDF', async () => {
+    await expect(findQuoteAttachmentRecord(jobUuid, async () => Response.json([
+      { active: 1, file_type: 'jpg', uuid: '7106dc99-8b88-4db9-8a2e-1854b1ee9e89' },
+    ]), true)).resolves.toBeNull()
+  })
+})
 
 describe('createServiceM8RequestFromEnv', () => {
   const originalApiKey = process.env.SERVICEM8_API_KEY
@@ -46,6 +69,49 @@ describe('createServiceM8RequestFromEnv', () => {
       'http://127.0.0.1:32199/api_1.0/job.json',
       expect.objectContaining({ headers: expect.any(Headers) }),
     )
+  })
+
+  it('produces the default job Quote as PDF without storing it in ServiceM8', async () => {
+    process.env.SERVICEM8_API_KEY = 'fictional-read-key'
+    process.env.SERVICEM8_API_BASE_URL = 'https://servicem8.rg420.invalid/api_1.0'
+    const jobUuid = '7106dc99-8b88-4db9-8a2e-1854b1ee9e88'
+    const pdf = '%PDF-1.4\nfixture content\n%%EOF\n'
+    const fetchMock = vi.fn(async () => new Response(pdf, { headers: { 'Content-Type': 'application/octet-stream' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(produceQuotePdf(jobUuid)).resolves.toEqual(Buffer.from(pdf))
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://servicem8.rg420.invalid/platform_produce_document', expect.objectContaining({
+      method: 'POST', redirect: 'error', signal: expect.any(AbortSignal),
+      headers: { 'X-API-Key': 'fictional-read-key', Accept: 'application/octet-stream', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf', storeToDiary: false }),
+    }))
+  })
+
+  it('fails closed on a document endpoint outside ServiceM8 and the approved fixture', async () => {
+    process.env.SERVICEM8_API_KEY = 'fictional-read-key'
+    process.env.SERVICEM8_API_BASE_URL = 'https://other.example.invalid/api_1.0'
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(produceQuotePdf('7106dc99-8b88-4db9-8a2e-1854b1ee9e88')).rejects.toThrow('document origin')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not return non-PDF responses, oversized PDFs, or unauthorized document requests as files', async () => {
+    process.env.SERVICEM8_API_KEY = 'fictional-read-key'
+    delete process.env.SERVICEM8_API_BASE_URL
+    const jobUuid = '7106dc99-8b88-4db9-8a2e-1854b1ee9e88'
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'mock' }), { headers: { 'Content-Type': 'application/octet-stream' } }))
+      .mockResolvedValueOnce(new Response('%PDF-1.4\n%%EOF\n', { headers: { 'Content-Type': 'application/pdf', 'Content-Length': String(16 * 1024 * 1024) } }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(produceQuotePdf(jobUuid)).rejects.toThrow('invalid PDF')
+    await expect(produceQuotePdf(jobUuid)).rejects.toThrow('exceeds')
+    await expect(produceQuotePdf(jobUuid)).resolves.toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.servicem8.com/platform_produce_document')
   })
 
   it('preserves the ServiceM8 pagination cursor header', async () => {

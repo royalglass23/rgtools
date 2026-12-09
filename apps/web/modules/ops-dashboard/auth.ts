@@ -11,7 +11,7 @@ export type OpsLaunch = OpsLaunchIdentity & (
   | { eventName: 'ops_dashboard_menu'; jobUuid?: undefined }
   | { eventName: 'ops_loss_review' | 'ops_get_quote_link'; jobUuid: string }
 )
-export type OpsQuoteIntent = { kind: 'create' } | { kind: 'reactivate'; revision: string }
+export type OpsQuoteIntent = { kind: 'create'; generateQuotePdf?: true } | { kind: 'reactivate'; revision: string }
 export interface OpsQuoteSession extends OpsIdentity {
   jobUuid: string
   expiresAt: number
@@ -140,8 +140,9 @@ export function verifyOpsQuoteSession(token: string, config: OpsConfig, now = ne
   if (payload.intent === null) return { ...common, intent: null }
   if (!isRecord(payload.intent)) invalid()
   if (payload.intent.kind === 'create') {
-    exact(payload.intent, ['kind'])
-    return { ...common, intent: { kind: 'create' } }
+    exact(payload.intent, ['kind', 'generateQuotePdf'])
+    if (payload.intent.generateQuotePdf !== undefined && payload.intent.generateQuotePdf !== true) invalid()
+    return { ...common, intent: payload.intent.generateQuotePdf ? { kind: 'create', generateQuotePdf: true } : { kind: 'create' } }
   }
   exact(payload.intent, ['kind', 'revision'])
   if (payload.intent.kind !== 'reactivate' || typeof payload.intent.revision !== 'string' || !payload.intent.revision.length || payload.intent.revision.length > 128) invalid()
