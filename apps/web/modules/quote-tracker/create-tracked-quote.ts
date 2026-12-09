@@ -176,7 +176,7 @@ export async function createTrackedQuote(
         const mayGenerate = intent?.kind === 'create' && opts.generateQuotePdf === true
           && isQuoteGenerationAllowed(jobUuid, process.env.OPS_DASHBOARD_QUOTE_GENERATION_JOB_UUID)
         const attachment = await getQuoteAttachmentPdf(jobUuid, request, mayGenerate)
-        let pdf = attachment ? Buffer.from(attachment.bytes) : null
+        let pdf: Buffer | null = attachment ? Buffer.from(attachment.bytes) : null
         let quoteValue = meta.totalIncGst.toFixed(2)
         if (!pdf && mayGenerate) {
           if (!meta.savedBilling) throw new Error('Could not verify the ServiceM8 job billing items')
