@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm'
+import { createHash, randomUUID } from 'node:crypto'
+import { eq, sql } from 'drizzle-orm'
 
 import { quotes } from '@rgtools/db/schema'
 import { resetNotificationState } from './reset-notification-state'
@@ -15,7 +16,9 @@ import { generateShortCode } from '@/lib/short-code'
 import { getStorage, getStorageDriver } from '@/lib/storage'
 import { resolveClient } from '@/modules/clients/client-resolver'
 
-import { resolveExpiry, type ExpiryPreset } from './expiry'
+import { isActiveLink, resolveExpiry, type ExpiryPreset } from './expiry'
+
+type NativeQuoteIntent = { kind: 'create' } | { kind: 'reactivate'; revision: string }
 
 export type CreateTrackedQuoteOptions = {
   jobUuid?: string
@@ -24,6 +27,7 @@ export type CreateTrackedQuoteOptions = {
   ownerUserId?: string | null
   expiry?: ExpiryPreset | { customDate: string }
   refresh?: boolean
+  nativeIntent?: NativeQuoteIntent
 }
 
 export type CreateTrackedQuoteResult =
@@ -38,13 +42,19 @@ export type CreateTrackedQuoteResult =
       quoteValue: string
       storageDriver: string
     }
-  | { ok: false; reason: 'job_not_found' | 'no_quote_pdf'; message: string }
-  | { ok: false; reason: 'quote_exists'; message: string; link: string; expiresAt: Date }
+  | { ok: false; reason: 'job_not_found' | 'no_quote_pdf' | 'confirmation_required'; message: string; jobNumber?: string | null }
+  | { ok: false; reason: 'quote_exists'; message: string; link: string; expiresAt: Date | null }
 
-function isUniqueViolation(err: unknown, constraint?: string): boolean {
-  const candidate = err as { code?: string; constraint?: string }
-  if (candidate.code !== '23505') return false
-  return constraint ? candidate.constraint === constraint : true
+export type TrackedQuoteLinkState = (
+  | { kind: 'live'; link: string; expiresAt: Date | null }
+  | { kind: 'reactivation'; revision: string }
+  | { kind: 'missing' }
+) & { jobNumber?: string | null }
+
+function isShortCodeCollision(err: unknown): boolean {
+  const failure = err as { code?: string; constraint?: string; cause?: unknown } | null
+  const pg = (failure?.cause ?? failure) as { code?: string; constraint?: string } | null
+  return pg?.code === '23505' && pg.constraint === 'quotes_short_code_unique'
 }
 
 async function resolveJobUuidFromOptions(opts: CreateTrackedQuoteOptions): Promise<string | null> {
@@ -73,33 +83,45 @@ function viewerLink(shortCode: string): string {
   return `${baseUrl}/q/${shortCode}`
 }
 
-async function findExistingQuote(jobUuid: string) {
-  const [existing] = await db
+async function findExistingQuote(jobUuid: string, database: Pick<typeof db, 'select'> = db, lock = false) {
+  const query = database
     .select({
       id: quotes.id,
       shortCode: quotes.shortCode,
       expiresAt: quotes.expiresAt,
+      archivedAt: quotes.archivedAt,
+      updatedAt: quotes.updatedAt,
+      pdfStorageKey: quotes.pdfStorageKey,
+      workOrderId: quotes.workOrderId,
     })
     .from(quotes)
     .where(eq(quotes.servicem8Uuid, jobUuid))
     .limit(1)
 
+  const [existing] = await (lock ? query.for('update') : query)
   return existing ?? null
 }
 
-async function generateUnusedShortCode(): Promise<string> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const shortCode = generateShortCode(8)
-    const [existing] = await db
-      .select({ id: quotes.id })
-      .from(quotes)
-      .where(eq(quotes.shortCode, shortCode))
-      .limit(1)
-
-    if (!existing) return shortCode
+function linkState(existing: Awaited<ReturnType<typeof findExistingQuote>>): TrackedQuoteLinkState {
+  if (!existing) return { kind: 'missing' }
+  const jobNumber = existing.workOrderId
+  if (existing.shortCode && existing.pdfStorageKey && isActiveLink(existing.expiresAt, existing.archivedAt)) {
+    return { kind: 'live', link: viewerLink(existing.shortCode), expiresAt: existing.expiresAt, jobNumber }
   }
+  const revision = createHash('sha256').update(JSON.stringify(existing)).digest('base64url')
+  return { kind: 'reactivation', revision, jobNumber }
+}
 
-  throw new Error('Unable to generate a unique short code after 5 attempts.')
+export async function getTrackedQuoteLinkState(jobUuid: string): Promise<TrackedQuoteLinkState> {
+  return linkState(await findExistingQuote(jobUuid))
+}
+
+async function deleteUnusedPdf(storage: ReturnType<typeof getStorage>, key: string) {
+  try {
+    await storage.delete(key)
+  } catch {
+    console.warn('Could not remove an unused tracked quote PDF.')
+  }
 }
 
 export async function createTrackedQuote(
@@ -110,61 +132,72 @@ export async function createTrackedQuote(
     return { ok: false, reason: 'job_not_found', message: 'No matching ServiceM8 job found.' }
   }
 
-  const existing = await findExistingQuote(jobUuid)
-  if (!opts.refresh && existing?.shortCode && existing.expiresAt && existing.expiresAt.getTime() > Date.now()) {
-    return {
-      ok: false,
-      reason: 'quote_exists',
-      message: 'A live tracked quote already exists for this job.',
-      link: viewerLink(existing.shortCode),
-      expiresAt: existing.expiresAt,
-    }
-  }
-
-  const request = createServiceM8RequestFromEnv()
-  const meta = await getJobQuoteMeta(jobUuid, request)
-  const pdf = await getQuoteAttachmentPdf(jobUuid, request)
-  if (!pdf) {
-    return { ok: false, reason: 'no_quote_pdf', message: 'Generate the quote in ServiceM8 first.' }
-  }
-
-  const expiresAt = opts.refresh && existing?.expiresAt ? existing.expiresAt : resolveExpiry(opts.expiry)
-  const storageDriver = getStorageDriver()
-  const storage = getStorage()
-  const clientName = meta.clientName ?? 'Quote'
-  const quoteValue = meta.totalIncGst.toFixed(2)
-  const linkedClient = meta.companyUuid
-    ? await db.transaction((tx) =>
-      resolveClient(tx, {
-        servicem8CompanyUuid: meta.companyUuid,
-        clientName,
-        companyName: meta.clientName,
-        servicem8SourceSnapshot: {
-          source: 'quote-tracker',
-          jobUuid: meta.jobUuid,
-          jobNumber: meta.jobNumber,
-          status: meta.status,
-          companyUuid: meta.companyUuid,
-          clientName: meta.clientName,
-          jobDescription: meta.jobDescription,
-          jobAddress: meta.jobAddress,
-          quoteValue: meta.quoteValue,
-        },
-      }),
-    )
-    : null
-
   for (let attempt = 0; attempt < 5; attempt++) {
-    const shortCode = existing?.shortCode ?? await generateUnusedShortCode()
-    const pdfStorageKey = `quotes/${shortCode}.pdf`
-
-    await storage.put(pdfStorageKey, Buffer.from(pdf.bytes), 'application/pdf')
-
+    const pending: {
+      upload?: { storage: ReturnType<typeof getStorage>; key: string; superseded: string | null }
+      readyToCommit?: boolean
+    } = {}
+    let result: CreateTrackedQuoteResult
     try {
-      const [row] = await db
-        .insert(quotes)
-        .values({
-          servicem8Uuid: jobUuid,
+      result = await db.transaction<CreateTrackedQuoteResult>(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('quote-tracker'), hashtext(${jobUuid}))`)
+        const existing = await findExistingQuote(jobUuid, tx, true)
+        const state = linkState(existing)
+        if ((!opts.refresh || opts.nativeIntent) && state.kind === 'live') {
+          return {
+            ok: false,
+            reason: 'quote_exists',
+            message: 'A live tracked quote already exists for this job.',
+            link: state.link,
+            expiresAt: state.expiresAt,
+          }
+        }
+        const intent = opts.nativeIntent
+        const needsConfirmation = intent && (intent.kind === 'create'
+          ? state.kind !== 'missing'
+          : state.kind !== 'reactivation' || state.revision !== intent.revision)
+        if (needsConfirmation) {
+          return {
+            ok: false, reason: 'confirmation_required', message: 'The tracked link changed. Review it before continuing.',
+            jobNumber: state.jobNumber,
+          }
+        }
+
+        const request = createServiceM8RequestFromEnv()
+        const meta = await getJobQuoteMeta(jobUuid, request)
+        const pdf = await getQuoteAttachmentPdf(jobUuid, request)
+        if (!pdf) return {
+          ok: false, reason: 'no_quote_pdf', message: 'Generate the quote in ServiceM8 first.', jobNumber: meta.jobNumber,
+        }
+
+        const expiresAt = opts.refresh && !intent && existing?.expiresAt ? existing.expiresAt : resolveExpiry(opts.expiry)
+        const storageDriver = getStorageDriver()
+        const clientName = meta.clientName ?? 'Quote'
+        const quoteValue = meta.totalIncGst.toFixed(2)
+        const linkedClient = meta.companyUuid ? await resolveClient(tx, {
+          servicem8CompanyUuid: meta.companyUuid,
+          clientName,
+          companyName: meta.clientName,
+          servicem8SourceSnapshot: {
+            source: 'quote-tracker',
+            jobUuid: meta.jobUuid,
+            jobNumber: meta.jobNumber,
+            status: meta.status,
+            companyUuid: meta.companyUuid,
+            clientName: meta.clientName,
+            jobDescription: meta.jobDescription,
+            jobAddress: meta.jobAddress,
+            quoteValue: meta.quoteValue,
+          },
+        }) : null
+
+        const shortCode = existing?.shortCode ?? generateShortCode(8)
+        const pdfStorageKey = `quotes/${shortCode}/${randomUUID()}.pdf`
+        const storage = getStorage()
+        pending.upload = { storage, key: pdfStorageKey, superseded: existing?.pdfStorageKey ?? null }
+        await storage.put(pdfStorageKey, Buffer.from(pdf.bytes), 'application/pdf')
+
+        const fields = {
           clientId: linkedClient?.clientId ?? null,
           servicem8CompanyUuid: meta.companyUuid ?? null,
           shortCode,
@@ -175,67 +208,53 @@ export async function createTrackedQuote(
           quoteValue,
           pdfStorageKey,
           expiresAt,
-          emailGateEnabled: false,
           ownerUserId: opts.ownerUserId ?? null,
           workOrderId: meta.jobNumber ?? null,
           updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
+        }
+        const [row] = await tx.insert(quotes).values({
+          ...fields,
+          servicem8Uuid: jobUuid,
+          emailGateEnabled: false,
+        }).onConflictDoUpdate({
           target: quotes.servicem8Uuid,
-          set: {
-            shortCode,
-            clientId: linkedClient?.clientId ?? null,
-            servicem8CompanyUuid: meta.companyUuid ?? null,
-            clientName,
-            companyName: meta.clientName,
-            jobDescription: meta.jobDescription,
-            jobAddress: meta.jobAddress,
-            quoteValue,
-            pdfStorageKey,
-            expiresAt,
-            emailGateEnabled: false,
-            ownerUserId: opts.ownerUserId ?? null,
-            workOrderId: meta.jobNumber ?? null,
-            openedNotifiedAt: null,
-            highIntentNotifiedAt: null,
-            archivedAt: null,
-            updatedAt: new Date(),
-          },
-        })
-        .returning({ id: quotes.id, shortCode: quotes.shortCode })
+          set: fields,
+        }).returning({ id: quotes.id, shortCode: quotes.shortCode })
+        const quoteId = row.id
+        const finalShortCode = row.shortCode ?? shortCode
 
-      const quoteId = row.id
-      const finalShortCode = row.shortCode ?? shortCode
-
-      await resetNotificationState(quoteId)
-
-      await logAudit({
-        actorId: opts.ownerUserId ?? null,
-        entityType: 'quote',
-        action: 'quote.tracked_created',
-        targetId: quoteId,
-        before: null,
-        after: { jobUuid, shortCode: finalShortCode, storageDriver },
+        await resetNotificationState(quoteId, tx)
+        await logAudit({
+          actorId: opts.ownerUserId ?? null,
+          entityType: 'quote',
+          action: 'quote.tracked_created',
+          targetId: quoteId,
+          before: null,
+          after: { jobUuid, shortCode: finalShortCode, storageDriver },
+        }, tx)
+        pending.readyToCommit = true
+        return {
+          ok: true,
+          quoteId,
+          shortCode: finalShortCode,
+          link: viewerLink(finalShortCode),
+          expiresAt,
+          clientName,
+          jobAddress: meta.jobAddress ?? null,
+          quoteValue,
+          storageDriver,
+        }
       })
-
-      return {
-        ok: true,
-        quoteId,
-        shortCode: finalShortCode,
-        link: viewerLink(finalShortCode),
-        expiresAt,
-        clientName,
-        jobAddress: meta.jobAddress ?? null,
-        quoteValue,
-        storageDriver,
-      }
     } catch (err) {
-      await storage.delete(pdfStorageKey)
-
-      if (!existing && isUniqueViolation(err)) continue
-
+      // A lost COMMIT acknowledgement can still leave the new object published.
+      const { upload, readyToCommit } = pending
+      if (upload && !readyToCommit) await deleteUnusedPdf(upload.storage, upload.key)
+      if (isShortCodeCollision(err)) continue
       throw err
     }
+    const { upload } = pending
+    if (upload?.superseded) await deleteUnusedPdf(upload.storage, upload.superseded)
+    return result
   }
 
   throw new Error('Unable to create tracked quote after 5 short-code attempts.')

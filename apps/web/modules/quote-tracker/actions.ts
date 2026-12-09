@@ -42,7 +42,7 @@ export async function createTrackedQuoteAction(jobNumber: string): Promise<Track
 
   if (!result.ok) {
     if (result.reason === 'quote_exists') {
-      return { ok: false, message: result.message, link: result.link, expiresAt: result.expiresAt }
+      return { ok: false, message: result.message, link: result.link, expiresAt: result.expiresAt ?? undefined }
     }
     return { ok: false, message: result.message }
   }

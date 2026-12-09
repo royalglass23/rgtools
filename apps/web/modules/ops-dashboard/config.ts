@@ -6,6 +6,7 @@ export interface OpsConfig {
   accountUuid: string
   baseUrl: string
   appId?: string
+  quoteLinkEnabled?: boolean
 }
 
 const APPROVED_ORIGINS = new Set([
@@ -30,5 +31,6 @@ export function getOpsConfig(env: Record<string, string | undefined> = process.e
   }
   const appId = env.OPS_DASHBOARD_APP_ID
   if (appId !== undefined && (!appId.trim() || appId.length > 256 || /\s/.test(appId))) throw new Error('Invalid RGTools app identifier.')
-  return { enabled: true, appSecret, accountUuid: accountUuid.toLowerCase(), baseUrl: url.origin, ...(appId ? { appId } : {}) }
+  return { enabled: true, appSecret, accountUuid: accountUuid.toLowerCase(), baseUrl: url.origin,
+    ...(appId ? { appId } : {}), ...(env.OPS_DASHBOARD_QUOTE_LINK_ENABLED === 'true' ? { quoteLinkEnabled: true } : {}) }
 }

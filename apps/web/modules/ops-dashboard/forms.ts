@@ -59,6 +59,10 @@ export function parseOpsSubmission(form: FormData): OpsSubmission {
     }
   }
   const session = text('session', 4096), command = text('command', 32)
+  if (command === 'show-quote-link' || command === 'create-quote-link' || command === 'reactivate-quote-link') {
+    exact([])
+    return { session, command: { kind: command } }
+  }
   if (command === 'version') {
     exact(['view'])
     const view = text('view', 20)

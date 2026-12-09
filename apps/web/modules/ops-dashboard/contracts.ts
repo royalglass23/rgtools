@@ -5,6 +5,7 @@ import { OUTCOMES, type LossReviewCase, type LossReviewValues, type SaveDecision
 import type { getTrackedQuoteOverview } from '@/modules/quote-tracker/overview-queries'
 import type { getQuoteDetail, listQuotes } from '@/modules/quote-tracker/queries'
 import type { TrackedPeriod } from '@/modules/quote-tracker/quote-period'
+import type { getTrackedQuoteLinkState } from '@/modules/quote-tracker/create-tracked-quote'
 
 export const OPS_REVIEW_STATES = ['Needs review', 'Existing entry needs reconciliation', 'Confirmed', 'Reviewed — Unknown'] as const satisfies readonly ReviewState[]
 export const OPS_REVIEW_OUTCOMES = OUTCOMES
@@ -58,6 +59,9 @@ export type OpsCommand =
   | { kind: 'save'; previewToken: string }
   | { kind: 'version'; view: 'work-orders' | 'loss-review' }
   | { kind: 'refresh-work-orders' }
+  | { kind: 'show-quote-link' }
+  | { kind: 'create-quote-link' }
+  | { kind: 'reactivate-quote-link' }
 
 export interface OpsSubmission { session: string; command: OpsCommand; returnTo?: OpsLossNavigation }
 export interface OpsRenderContext {
@@ -69,12 +73,14 @@ export interface OpsRenderContext {
   scriptNonce: string
   sessionExpiresAt: number
   launchNavigation?: OpsNavigation
+  quoteLinkBootstrap?: boolean
 }
 export type OpsScreen =
   | { view: 'home' }
   | { view: 'quote-tracker'; overview: Awaited<ReturnType<typeof getTrackedQuoteOverview>>; navigation: OpsNavigation }
   | { view: 'quote-list'; result: Awaited<ReturnType<typeof listQuotes>>; navigation: OpsNavigation }
   | { view: 'quote-detail'; detail: NonNullable<Awaited<ReturnType<typeof getQuoteDetail>>>; navigation: OpsNavigation }
+  | { view: 'get-quote-link'; state: Awaited<ReturnType<typeof getTrackedQuoteLinkState>>; message?: string }
   | { view: 'work-orders'; latest: StoredPublication | null; navigation: OpsNavigation;
       publicationVersion?: string | null; history?: { events: PublicationSummary[]; hasNext: boolean }; selected?: PublicationEvent | null }
   | { view: 'loss-review'; cases: LossReviewCase[]; source: Board6PublicationMeta | null; navigation: OpsNavigation; publicationVersion?: string | null; editor?: OpsLossDetail }
