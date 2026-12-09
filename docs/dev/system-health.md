@@ -4,9 +4,9 @@ Open **Admin → System Health** in RGTools. It covers Kanban publication for Wo
 
 ## Finding a failure
 
-1. Find the failing operation. Select its latest evidence to filter the timeline by run reference.
+1. Start at **Needs attention**. Select a failure to open its system row. Expand any system to see its checks, timestamps and evidence. Quote Tracker lists ServiceM8 and RGTools separately within its row.
 2. Read the stage. Work Orders distinguishes validation, storage and publication acceptance. The embedded Quote Tracker distinguishes access lookup, data loading and response rendering. The web path tracks its page data reads.
-3. Clear the run filter to see related failures and recovery on later attempts. A successful run on the same operation marks recovery. Healthy RGTools web activity does not clear an embedded failure.
+3. Open **Recently recovered** to see the latest recovery times. Open **Workflow timeline** to filter individual runs. A successful run on the same operation marks recovery.
 4. Record a reported issue if staff experience a problem the timeline cannot explain. Use a short summary and optionally attach the run reference and Linear issue number. The issue stays open until an admin resolves it.
 
 The timeline groups consecutive occurrences of the same failed stage within the displayed 100 events. Work Orders success and recovery come from the publication acceptance audit record. A replay of an already accepted Work Orders publication does not create a new success. Major changes show allowlisted configuration audit events and the serving Git commit when available.
@@ -21,7 +21,7 @@ The in-app dashboard needs its database to read and persist evidence. During a d
 
 ## Independent monitoring
 
-The **Independent monitoring** panel reads current checks and recent failure and recovery events from the independent Cloudflare Worker. The Worker keeps its own history and sends staff alerts even when RGTools or Neon is unavailable. Viewing the panel uses a read-only request.
+The dashboard combines workflow results with current checks and recent incidents from the independent Cloudflare Worker. The Worker keeps its own history and sends staff alerts even when RGTools or Neon is unavailable. Viewing the dashboard reads the Worker without starting any checks. When both an automatic and a manual check cover an operation, the latest evidence is shown with its source and the other result is available in the same row. A confirmed automatic incident stays visible until the monitor records recovery.
 
 Configure `SYSTEM_HEALTH_MONITOR_URL` with the Worker origin and store `SYSTEM_HEALTH_MONITOR_TOKEN` as a server-only secret. The status panel flags results as stale after 45 minutes without a completed round. The Worker checks Neon and calculator pricing hourly and runs the other endpoint checks every 15 minutes.
 
