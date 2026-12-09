@@ -137,8 +137,8 @@ describe('Get quote link on a signed ServiceM8 job', () => {
     expect(form).toBeTruthy()
     return Object.fromEntries(new FormData(form!).entries()) as Record<string, string>
   }
-  async function launchModal(handlers: ReturnType<typeof createOpsHandlers>) {
-    const response = await handlers.launch(launchRequest(token()))
+  async function launchModal(handlers: ReturnType<typeof createOpsHandlers>, jobUuid = row.jobUuid) {
+    const response = await handlers.launch(launchRequest(token({ jobUUID: jobUuid })))
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-store')
     return (await response.json()).eventResponse as string
@@ -148,6 +148,7 @@ describe('Get quote link on a signed ServiceM8 job', () => {
     const { handlers, quoteLinkState, createQuoteLink } = setup()
     const html = await launchModal(handlers)
     expect(html).toContain('Create tracked link')
+    expect(html).not.toContain('Generate quote and create link')
     expect(createQuoteLink).not.toHaveBeenCalled()
     expect(quoteLinkState).toHaveBeenCalledExactlyOnceWith(row.jobUuid)
     const bootstrap = await handlers.view(formRequest(modalForm(html, 'show-quote-link')))
@@ -166,6 +167,37 @@ describe('Get quote link on a signed ServiceM8 job', () => {
     quoteLinkState.mockResolvedValue({ kind: 'live', link, expiresAt })
     expect(await (await handlers.view(formRequest(pending))).text()).toContain(link)
     expect(createQuoteLink).toHaveBeenCalledOnce()
+  })
+
+  it('offers generation only on the approved signed job and checks eligibility again on submit', async () => {
+    const otherJobUuid = '41200000-0000-4000-8000-000000000009'
+    let quoteGenerationJobUuid: string | undefined
+    const { handlers, createQuoteLink } = setup({
+      config: () => ({ ...config, quoteLinkEnabled: true, quoteGenerationJobUuid }),
+    })
+    const ordinary = await launchModal(handlers)
+    quoteGenerationJobUuid = row.jobUuid
+    const approved = await launchModal(handlers)
+    const other = await launchModal(handlers, otherJobUuid)
+    expect(approved).toContain('Generate quote and create link')
+    expect(other).toContain('Create tracked link')
+    expect(other).not.toContain('Generate quote and create link')
+    expect(createQuoteLink).not.toHaveBeenCalled()
+
+    const approvedForm = modalForm(approved, 'create-quote-link')
+    expect(ordinary).toContain('Create tracked link')
+    await handlers.view(formRequest(modalForm(ordinary, 'create-quote-link')))
+    expect(createQuoteLink.mock.lastCall?.[0]).toMatchObject({ jobUuid: row.jobUuid })
+    expect(createQuoteLink.mock.lastCall?.[0]).not.toHaveProperty('generateQuotePdf')
+    await handlers.view(formRequest(modalForm(other, 'create-quote-link')))
+    expect(createQuoteLink.mock.lastCall?.[0]).toMatchObject({ jobUuid: otherJobUuid })
+    expect(createQuoteLink.mock.lastCall?.[0]).not.toHaveProperty('generateQuotePdf')
+    await handlers.view(formRequest(approvedForm))
+    expect(createQuoteLink.mock.lastCall?.[0]).toMatchObject({ jobUuid: row.jobUuid, generateQuotePdf: true })
+    quoteGenerationJobUuid = undefined
+    await handlers.view(formRequest(approvedForm))
+    expect(createQuoteLink.mock.lastCall?.[0]).toMatchObject({ jobUuid: row.jobUuid })
+    expect(createQuoteLink.mock.lastCall?.[0]).not.toHaveProperty('generateQuotePdf')
   })
 
   it('renders actionable missing-PDF and retry screens without leaking source errors', async () => {
