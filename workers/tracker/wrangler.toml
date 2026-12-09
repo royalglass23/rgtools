@@ -3,6 +3,9 @@ main = "src/index.ts"
 compatibility_date = "2024-01-01"
 compatibility_flags = ["nodejs_compat"]
 
+[triggers]
+crons = ["*/15 * * * *"]
+
 # DATABASE_URL is stored as an encrypted secret, not a plain var.
 # After creating your Cloudflare account, run:
 #   wrangler secret put DATABASE_URL

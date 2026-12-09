@@ -4,6 +4,7 @@ import type { BeaconPayload } from './validate'
 
 export interface Env {
   DATABASE_URL: string
+  QUOTE_JOB_DIARY_CRON_SECRET?: string
 }
 
 type SqlClient = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown[]>
@@ -236,6 +237,16 @@ async function handleTrack(request: Request, env: Env, payload: BeaconPayload): 
 }
 
 const worker = {
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    if (!env.QUOTE_JOB_DIARY_CRON_SECRET) return
+    const response = await fetch('https://www.rgtools.co.nz/api/cron/quote-job-diary', {
+      headers: { authorization: `Bearer ${env.QUOTE_JOB_DIARY_CRON_SECRET}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(65_000),
+    })
+    if (!response.ok) throw new Error(`Quote Job Diary sync returned HTTP ${response.status}.`)
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS })

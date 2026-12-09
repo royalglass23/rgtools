@@ -4,7 +4,7 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 export async function GET(request: Request) {
-  const cronSecret = process.env.CRON_SECRET
+  const cronSecret = process.env.QUOTE_JOB_DIARY_CRON_SECRET
   if (!cronSecret || request.headers.get('authorization') !== `Bearer ${cronSecret}`) {
     return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }

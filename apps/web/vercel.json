@@ -12,10 +12,6 @@
     {
       "path": "/api/cron/work-orders-retention",
       "schedule": "0 15 * * 0"
-    },
-    {
-      "path": "/api/cron/quote-job-diary",
-      "schedule": "*/15 * * * *"
     }
   ]
 }

@@ -17,15 +17,15 @@ afterEach(() => {
 
 describe('quote Job Diary cron', () => {
   it('requires the cron credential even while disabled', async () => {
-    vi.stubEnv('CRON_SECRET', undefined)
+    vi.stubEnv('QUOTE_JOB_DIARY_CRON_SECRET', undefined)
     expect((await GET(request('Bearer test'))).status).toBe(401)
-    vi.stubEnv('CRON_SECRET', 'expected')
+    vi.stubEnv('QUOTE_JOB_DIARY_CRON_SECRET', 'expected')
     expect((await GET(request('Bearer test'))).status).toBe(401)
     expect(syncQuoteJobDiary).not.toHaveBeenCalled()
   })
 
   it('runs only after explicit enablement', async () => {
-    vi.stubEnv('CRON_SECRET', 'test')
+    vi.stubEnv('QUOTE_JOB_DIARY_CRON_SECRET', 'test')
     vi.stubEnv('QUOTE_JOB_DIARY_ENABLED_AT', undefined)
     expect(await (await GET(request('Bearer test'))).json()).toEqual({ ok: true, enabled: false })
     vi.stubEnv('QUOTE_JOB_DIARY_ENABLED_AT', 'yesterday')
