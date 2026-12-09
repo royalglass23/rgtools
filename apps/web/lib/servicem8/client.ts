@@ -1178,7 +1178,7 @@ export async function produceQuotePdf(jobUuid: string): Promise<Buffer | null> {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS),
-    headers: { 'X-API-Key': getServiceM8ApiKey(), Accept: 'application/octet-stream', 'Content-Type': 'application/json' },
+    headers: { 'X-API-Key': getServiceM8FullApiKey(), Accept: 'application/octet-stream', 'Content-Type': 'application/json' },
     body: JSON.stringify({ objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf', storeToDiary: false }),
   })
 

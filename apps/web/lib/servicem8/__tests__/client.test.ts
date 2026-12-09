@@ -46,11 +46,14 @@ describe('confirming Diary quote PDF absence', () => {
 
 describe('createServiceM8RequestFromEnv', () => {
   const originalApiKey = process.env.SERVICEM8_API_KEY
+  const originalFullApiKey = process.env.SERVICEM8_API_KEY_FULL
   const originalBaseUrl = process.env.SERVICEM8_API_BASE_URL
 
   afterEach(() => {
     if (originalApiKey === undefined) delete process.env.SERVICEM8_API_KEY
     else process.env.SERVICEM8_API_KEY = originalApiKey
+    if (originalFullApiKey === undefined) delete process.env.SERVICEM8_API_KEY_FULL
+    else process.env.SERVICEM8_API_KEY_FULL = originalFullApiKey
     if (originalBaseUrl === undefined) delete process.env.SERVICEM8_API_BASE_URL
     else process.env.SERVICEM8_API_BASE_URL = originalBaseUrl
     vi.unstubAllGlobals()
@@ -59,8 +62,9 @@ describe('createServiceM8RequestFromEnv', () => {
 
   it('supports a controlled ServiceM8 adapter endpoint', async () => {
     process.env.SERVICEM8_API_KEY = 'e2e-read-key'
+    process.env.SERVICEM8_API_KEY_FULL = 'e2e-full-key'
     process.env.SERVICEM8_API_BASE_URL = 'http://127.0.0.1:32199/api_1.0/'
-    const fetchMock = vi.fn(async () => Response.json([]))
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => Response.json([]))
     vi.stubGlobal('fetch', fetchMock)
 
     await createServiceM8RequestFromEnv()('/job.json')
@@ -69,10 +73,12 @@ describe('createServiceM8RequestFromEnv', () => {
       'http://127.0.0.1:32199/api_1.0/job.json',
       expect.objectContaining({ headers: expect.any(Headers) }),
     )
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get('x-api-key')).toBe('e2e-read-key')
   })
 
   it('produces the default job Quote as PDF without storing it in ServiceM8', async () => {
     process.env.SERVICEM8_API_KEY = 'fictional-read-key'
+    process.env.SERVICEM8_API_KEY_FULL = 'fictional-full-key'
     process.env.SERVICEM8_API_BASE_URL = 'https://servicem8.rg420.invalid/api_1.0'
     const jobUuid = '7106dc99-8b88-4db9-8a2e-1854b1ee9e88'
     const pdf = '%PDF-1.4\nfixture content\n%%EOF\n'
@@ -82,7 +88,7 @@ describe('createServiceM8RequestFromEnv', () => {
     await expect(produceQuotePdf(jobUuid)).resolves.toEqual(Buffer.from(pdf))
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://servicem8.rg420.invalid/platform_produce_document', expect.objectContaining({
       method: 'POST', redirect: 'error', signal: expect.any(AbortSignal),
-      headers: { 'X-API-Key': 'fictional-read-key', Accept: 'application/octet-stream', 'Content-Type': 'application/json' },
+      headers: { 'X-API-Key': 'fictional-full-key', Accept: 'application/octet-stream', 'Content-Type': 'application/json' },
       body: JSON.stringify({ objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf', storeToDiary: false }),
     }))
   })
@@ -98,7 +104,7 @@ describe('createServiceM8RequestFromEnv', () => {
   })
 
   it('does not return non-PDF responses, oversized PDFs, or unauthorized document requests as files', async () => {
-    process.env.SERVICEM8_API_KEY = 'fictional-read-key'
+    process.env.SERVICEM8_API_KEY_FULL = 'fictional-full-key'
     delete process.env.SERVICEM8_API_BASE_URL
     const jobUuid = '7106dc99-8b88-4db9-8a2e-1854b1ee9e88'
     const fetchMock = vi.fn()
