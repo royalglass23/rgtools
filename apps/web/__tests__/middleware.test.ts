@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 
 function matchesMiddleware(pathname: string): boolean {
   // Mirrors the Next.js matcher.
-  return !/^\/(login|knowledge-response(?:\/|$)|api\/system-health\/ready$|api\/ops-dashboard\/(?:manifest|events|view|oauth\/callback)$|api\/auth|api\/lead-intake\/calculator-submit|api\/pricing|api\/servicem8\/attachment|api\/servicem8\/job|q\/|_next\/static|_next\/image|favicon-royalglass\.png$|favicon\.ico)/.test(pathname)
+  return !/^\/(login|knowledge-response(?:\/|$)|api\/system-health\/ready$|api\/ops-dashboard\/(?:manifest|events|view|oauth\/callback)$|api\/auth|api\/lead-intake\/calculator-submit|api\/pricing|api\/servicem8\/attachment|api\/servicem8\/job|q\/|_next\/static|_next\/image|(?:favicon-royalglass|servicem8-quote-link)\.png$|favicon\.ico)/.test(pathname)
 }
 
 describe('middleware route matching', () => {
@@ -21,6 +21,8 @@ describe('middleware route matching', () => {
     expect(matchesMiddleware('/api/ops-dashboarding/events')).toBe(true)
     expect(matchesMiddleware('/favicon-royalglass.png')).toBe(false)
     expect(matchesMiddleware('/favicon-royalglass.png/private')).toBe(true)
+    expect(matchesMiddleware('/servicem8-quote-link.png')).toBe(false)
+    expect(matchesMiddleware('/servicem8-quote-link.png/private')).toBe(true)
   })
   it('skips login page', () => {
     expect(matchesMiddleware('/login')).toBe(false)

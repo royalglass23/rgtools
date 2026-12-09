@@ -14,7 +14,8 @@ export function GET() {
       $schema: 'https://api.servicem8.com/api_1.0/addonsdk/manifest-schema/v1.json',
       name: 'RGTools', version: config.quoteLinkEnabled ? '0.2.0' : '0.1.0', oauth: { scope: 'vendor' },
       actions: config.quoteLinkEnabled ? [{
-        name: 'Get RGTools quote link', type: 'online', entity: 'job', iconURL,
+        name: 'Get RGTools quote link', type: 'online', entity: 'job',
+        iconURL: new URL('/servicem8-quote-link.png', config.baseUrl).toString(),
         event: 'ops_get_quote_link', location: 'modal',
       }] : [],
       menuItems: [{ name: 'RGTools', type: 'addon', iconURL, event: 'ops_dashboard_menu' }],

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 
 export const proxy = auth((req) => {
   if (['/api/kanban/publish', '/api/kanban/loss-review-decisions'].includes(req.nextUrl.pathname)) return NextResponse.next()
-  if (['/api/ops-dashboard/manifest', '/api/ops-dashboard/events', '/api/ops-dashboard/view', '/api/ops-dashboard/oauth/callback', '/favicon-royalglass.png'].includes(req.nextUrl.pathname)) return NextResponse.next()
+  if (['/api/ops-dashboard/manifest', '/api/ops-dashboard/events', '/api/ops-dashboard/view', '/api/ops-dashboard/oauth/callback', '/favicon-royalglass.png', '/servicem8-quote-link.png'].includes(req.nextUrl.pathname)) return NextResponse.next()
   if (
     req.nextUrl.pathname === '/api/lead-intake/calculator-submit' ||
     req.nextUrl.pathname === '/api/pricing' ||
@@ -23,5 +23,5 @@ export const proxy = auth((req) => {
 })
 
 export const config = {
-  matcher: ['/((?!login|knowledge-response(?:/|$)|api/system-health/ready$|api/ops-dashboard/(?:manifest|events|view|oauth/callback)$|api/auth|api/lead-intake/calculator-submit|api/pricing|api/servicem8/attachment|api/servicem8/job|q/|_next/static|_next/image|favicon-royalglass[.]png$|favicon.ico).*)'],
+  matcher: ['/((?!login|knowledge-response(?:/|$)|api/system-health/ready$|api/ops-dashboard/(?:manifest|events|view|oauth/callback)$|api/auth|api/lead-intake/calculator-submit|api/pricing|api/servicem8/attachment|api/servicem8/job|q/|_next/static|_next/image|(?:favicon-royalglass|servicem8-quote-link)[.]png$|favicon.ico).*)'],
 }

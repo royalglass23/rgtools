@@ -32,7 +32,7 @@ describe('the isolated RGTools manifest', () => {
     const manifest = await GET().json()
     expect(manifest.actions).toEqual([{
       name: 'Get RGTools quote link', type: 'online', entity: 'job',
-      iconURL: 'https://www.rgtools.co.nz/favicon-royalglass.png', event: 'ops_get_quote_link', location: 'modal',
+      iconURL: 'https://www.rgtools.co.nz/servicem8-quote-link.png', event: 'ops_get_quote_link', location: 'modal',
     }])
     expect(manifest.menuItems).toHaveLength(1)
     expect(manifest.oauth).toEqual({ scope: 'vendor' })
