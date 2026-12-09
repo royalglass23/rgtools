@@ -2,6 +2,7 @@ import {
   pgTable, pgEnum, uuid, text, timestamp, boolean,
   integer, bigint, numeric, jsonb, primaryKey, index, uniqueIndex,
 } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
 
 export const roleEnum = pgEnum('role', ['admin', 'staff'])
 export const pipelineStageEnum = pgEnum('pipeline_stage', [
@@ -94,8 +95,31 @@ export const quoteEvents = pgTable('quote_events', {
   pageNumber: integer('page_number'),
   ipHash: text('ip_hash').notNull(),
   userAgentHash: text('user_agent_hash'),
+  pdfRevisionFingerprint: text('pdf_revision_fingerprint'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, (table) => [index('quote_events_diary_scan_idx').on(table.quoteId, table.createdAt, table.id)])
+
+export const quoteDiaryRevisions = pgTable('quote_diary_revisions', {
+  quoteId: uuid('quote_id').notNull().references(() => quotes.id, { onDelete: 'cascade' }),
+  revisionAt: timestamp('revision_at', { withTimezone: true }).notNull(),
+  pdfFingerprint: text('pdf_fingerprint').notNull(),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  scannedUntil: timestamp('scanned_until', { withTimezone: true }),
+}, (table) => [primaryKey({ columns: [table.quoteId, table.revisionAt] })])
+
+export const quoteDiaryNotes = pgTable('quote_diary_notes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  quoteId: uuid('quote_id').notNull().references(() => quotes.id, { onDelete: 'cascade' }),
+  eventKey: text('event_key').notNull(),
+  jobUuid: uuid('job_uuid').notNull(),
+  note: text('note').notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+  retryAfter: timestamp('retry_after', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('quote_diary_notes_event_idx').on(table.quoteId, table.eventKey),
+  index('quote_diary_notes_pending_idx').on(table.quoteId, table.occurredAt, table.eventKey).where(sql`${table.deliveredAt} is null`),
+])
 
 export const quoteViewerEmails = pgTable('quote_viewer_emails', {
   id: uuid('id').primaryKey().defaultRandom(),

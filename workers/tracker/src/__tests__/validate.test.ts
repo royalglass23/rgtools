@@ -22,6 +22,12 @@ describe('validatePayload', () => {
     expect(validatePayload({ token: 'some-uuid', event: 'open', session: 'session-uuid' })).toBe(true)
   })
 
+  it('accepts an opaque PDF revision fingerprint and rejects malformed values', () => {
+    const open = { token: 'uuid', event: 'open', session: 'uuid' }
+    expect(validatePayload({ ...open, pdfRevisionFingerprint: 'a'.repeat(64) })).toBe(true)
+    expect(validatePayload({ ...open, pdfRevisionFingerprint: 'quotes/test.pdf' })).toBe(false)
+  })
+
   it('accepts valid scroll payload with depth', () => {
     expect(validatePayload({ token: 'uuid', event: 'scroll', session: 'uuid', depth: 75 })).toBe(true)
   })

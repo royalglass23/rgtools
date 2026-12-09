@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { runInNewContext } from 'node:vm'
 import worker from '../index'
 
 const mockSqlFn = vi.hoisted(() => vi.fn())
@@ -62,6 +63,60 @@ function pdfRequest(code: string, cookieValue?: string) {
 
 beforeEach(() => {
   mockSqlFn.mockReset()
+})
+
+it('binds viewer beacons to the loaded PDF key without exposing that key', async () => {
+  mockSqlFn.mockResolvedValueOnce([ungatedQuoteRow]).mockResolvedValueOnce([])
+  const response = await worker.fetch(new Request(`http://localhost/q/${CODE}`), makeEnv())
+  expect(response.status).toBe(200)
+  const html = await response.text()
+  expect(html).toMatch(/var PDF_REVISION_FINGERPRINT = "[a-f0-9]{64}"/)
+  expect(html).toContain('payload.pdfRevisionFingerprint = PDF_REVISION_FINGERPRINT')
+  expect(html).not.toContain(ungatedQuoteRow.pdf_storage_key)
+})
+
+it('tracks the replacement PDF if a gated quote changes before the first PDF request', async () => {
+  const get = vi.fn().mockResolvedValue({ body: 'Replacement PDF' })
+  const env = makeEnv({ QUOTES_BUCKET: { get } })
+  mockSqlFn.mockResolvedValueOnce([gatedQuoteRow]).mockResolvedValueOnce([])
+  const html = await (await worker.fetch(new Request(`https://viewer.example/q/${CODE}`), env)).text()
+  const initialRevision = html.match(/var PDF_REVISION_FINGERPRINT = "([a-f0-9]{64})"/)?.[1]
+  expect(initialRevision).toBeTruthy()
+
+  const proof = await signProof(QUOTE_ID, SECRET)
+  const replacementKey = 'quotes/test/replacement.pdf'
+  mockSqlFn.mockResolvedValue([{ ...gatedQuoteRow, pdf_storage_key: replacementKey }])
+  const request = async (url: string, init?: RequestInit) => worker.fetch(new Request(`https://viewer.example${url}`, {
+    ...init, headers: { Cookie: `rg_gate=${proof}` },
+  }), env)
+  const unverified = await worker.fetch(new Request(`https://viewer.example/q/${CODE}/pdf?revision=${initialRevision}`), env)
+  expect(unverified.status).toBe(403)
+  expect(unverified.headers.has('X-RG-Quote-Revision')).toBe(false)
+
+  const seen: Array<{ url: string; revision: string | null }> = []
+  const pdfjsLib = { getDocument: ({ url }: { url: string }) => ({ promise: (async () => {
+    const response = await request(url)
+    seen.push({ url, revision: response.headers.get('X-RG-Quote-Revision') })
+    if (!response.ok) throw Object.assign(new Error('Unexpected PDF response'), { status: response.status })
+    expect(await response.text()).toBe('Replacement PDF')
+    return { numPages: 1 }
+  })() }) }
+  const beacon = vi.fn()
+  const loadingEl = { textContent: '' }
+  const script = html.slice(html.indexOf('    function trackedPdfUrl()'), html.indexOf('    function showGateError('))
+  const context = {
+    PDF_URL: `/q/${CODE}/pdf`, PDF_REVISION_FINGERPRINT: initialRevision,
+    pdfjsLib, fetch: request, initialized: false, loadingEl, total: 0, pdf: null,
+    updatePageLabel: vi.fn(), setupFeatureButtons: vi.fn(), renderAllPages: vi.fn(), capture: beacon,
+  }
+  await runInNewContext(`${script}\nfunction beacon(event) { capture(event, PDF_REVISION_FINGERPRINT); }\ninitViewer();`, context)
+  expect(seen).toHaveLength(2)
+  expect(seen[0].url).toContain(`revision=${initialRevision}`)
+  expect(seen[1].url).toContain(`revision=${seen[1].revision}`)
+  expect(seen[1].revision).not.toBe(initialRevision)
+  expect(beacon.mock.calls).toEqual([[{ event: 'open' }, seen[1].revision]])
+  expect(get.mock.calls).toEqual([[replacementKey]])
+  expect(loadingEl.textContent).toBe('')
 })
 
 describe('MT-67: PDF gate server-side enforcement', () => {

@@ -20,6 +20,7 @@ export const STATUS_TAG_RULES: Record<StatusTag, string> = {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
+export const QUOTE_DEAD_AFTER_MS = 3 * DAY_MS
 const SECOND_MS = 1000
 const HOT_QUICK_REVIEW_TIME_MS = 30 * SECOND_MS
 const HOT_QUICK_REVIEW_SCROLL_DEPTH = 75
@@ -48,7 +49,7 @@ export function computeScore(e: EngagementData): number {
   return Math.min(100, Math.max(0, Math.round(raw)))
 }
 
-export function computeStatusTag(e: EngagementData): StatusTag {
+export function computeStatusTag(e: EngagementData, now = Date.now()): StatusTag {
   const hasPrimaryHotSignal =
     (e.totalTimeMs >= HOT_QUICK_REVIEW_TIME_MS && e.maxScrollDepth >= HOT_QUICK_REVIEW_SCROLL_DEPTH) ||
     (e.totalTimeMs >= HOT_STEADY_REVIEW_TIME_MS && e.maxScrollDepth >= HOT_STEADY_REVIEW_SCROLL_DEPTH) ||
@@ -75,7 +76,7 @@ export function computeStatusTag(e: EngagementData): StatusTag {
     return 'cold'
   }
 
-  if (e.createdAt && Date.now() - e.createdAt.getTime() >= 3 * DAY_MS) {
+  if (e.createdAt && now - e.createdAt.getTime() >= QUOTE_DEAD_AFTER_MS) {
     return 'dead'
   }
 

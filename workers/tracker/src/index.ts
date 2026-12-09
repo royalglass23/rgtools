@@ -156,12 +156,14 @@ async function handleTrack(request: Request, env: Env, payload: BeaconPayload): 
   await sql`
     INSERT INTO quote_events (
       quote_id, recipient_id, event_type, device_type, session_id, scroll_depth, duration_ms,
-      ip_hash, user_agent_hash, ip, geo_country, geo_city, geo_region, geo_isp, page_number
+      ip_hash, user_agent_hash, ip, geo_country, geo_city, geo_region, geo_isp, page_number,
+      pdf_revision_fingerprint
     )
     VALUES (
       ${quoteId}, ${recipientId ?? null}, ${event}, ${deviceType},
       ${session}::uuid, ${depth ?? null}, ${eventDuration}, ${ipHash}, ${userAgentHash},
-      ${geo.ip}, ${geo.country}, ${geo.city}, ${geo.region}, ${geo.isp}, ${pageNumber ?? null}
+      ${geo.ip}, ${geo.country}, ${geo.city}, ${geo.region}, ${geo.isp}, ${pageNumber ?? null},
+      ${payload.pdfRevisionFingerprint ?? null}
     )
   `
 

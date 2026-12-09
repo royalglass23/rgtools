@@ -7,6 +7,7 @@ export interface BeaconPayload {
   activeDurationMs?: number
   pageNumber?: number
   ctaType?: 'accept' | 'contact'
+  pdfRevisionFingerprint?: string
 }
 
 const eventTypes: BeaconPayload['event'][] = ['open', 'scroll', 'close', 'page_view', 'download', 'cta']
@@ -34,6 +35,7 @@ export function validatePayload(body: unknown): body is BeaconPayload {
   if (b.duration != null && !isNonNegativeNumber(b.duration)) return false
   if (b.activeDurationMs != null && (typeof b.activeDurationMs !== 'number' || b.activeDurationMs < 0)) return false
   if (b.ctaType != null && b.ctaType !== 'accept' && b.ctaType !== 'contact') return false
+  if (b.pdfRevisionFingerprint != null && (typeof b.pdfRevisionFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(b.pdfRevisionFingerprint))) return false
 
   return true
 }

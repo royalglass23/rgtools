@@ -276,7 +276,13 @@ async function handleGate(code: string, request: Request, env: Env): Promise<Res
   })
 }
 
+async function fingerprintPdfKey(key: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 async function handlePdf(code: string, request: Request, env: Env, method: string): Promise<Response> {
+  const requestedRevision = new URL(request.url).searchParams.get('revision')
   let state = await loadQuote(code, env)
   let missingKey: string | null = null
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -292,12 +298,17 @@ async function handlePdf(code: string, request: Request, env: Env, method: strin
 
     const key = state.quote.pdf_storage_key
     if (!key || key === missingKey) return emptyResponse(404)
+    const revision = requestedRevision ? await fingerprintPdfKey(key) : null
+    if (revision && requestedRevision !== revision) {
+      return emptyResponse(409, { 'Cache-Control': 'private, no-store', 'X-RG-Quote-Revision': revision })
+    }
     const obj = await env.QUOTES_BUCKET.get(key)
     if (obj) return new Response(method === 'HEAD' ? null : obj.body, {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': 'inline',
         'Cache-Control': 'private, no-store',
+        ...(revision ? { 'X-RG-Quote-Revision': revision } : {}),
       },
     })
 
@@ -322,6 +333,9 @@ async function handleViewer(code: string, env: Env, method: string): Promise<Res
   if (method === 'HEAD') return emptyResponse(200, htmlHeaders())
 
   const config = await getTrackingConfig(env)
+  const pdfFingerprint = state.quote.pdf_storage_key
+    ? await fingerprintPdfKey(state.quote.pdf_storage_key)
+    : null
   return htmlResponse(viewerHtml(
     code,
     title,
@@ -329,6 +343,7 @@ async function handleViewer(code: string, env: Env, method: string): Promise<Res
     state.quote.email_gate_enabled && state.quote.email_gate_has_recipients,
     config,
     env.TRACKER_URL ?? '/track',
+    pdfFingerprint,
   ))
 }
 
@@ -359,6 +374,7 @@ function viewerHtml(
   emailGateEnabled: boolean,
   config: Record<string, boolean>,
   trackerUrl: string,
+  pdfFingerprint: string | null,
 ): string {
   const safeCode = escapeJsString(code)
   const safeToken = escapeJsString(token)
@@ -514,6 +530,7 @@ function viewerHtml(
     var PDF_URL = '/q/${safeCode}/pdf';
     var TOKEN = '${safeToken}';
     var TRACKER_URL = '${safeTrackerUrl}';
+    var PDF_REVISION_FINGERPRINT = ${JSON.stringify(pdfFingerprint)};
     var TRACKING_CONFIG = ${safeConfig};
     var EMAIL_GATE_ENABLED = ${emailGateEnabled ? 'true' : 'false'};
     var viewerWrapEl = document.getElementById('viewerWrap');
@@ -553,8 +570,10 @@ function viewerHtml(
     }
 
     function beacon(payload, immediate) {
+      if (!pdf) return;
       payload.token = TOKEN;
       payload.session = SESSION_ID;
+      if (PDF_REVISION_FINGERPRINT) payload.pdfRevisionFingerprint = PDF_REVISION_FINGERPRINT;
       var body = JSON.stringify(payload);
 
       if (!immediate && navigator.sendBeacon) {
@@ -728,17 +747,37 @@ function viewerHtml(
       observePages();
     }
 
+    function trackedPdfUrl() {
+      return PDF_REVISION_FINGERPRINT ? PDF_URL + '?revision=' + PDF_REVISION_FINGERPRINT : PDF_URL;
+    }
+
+    async function loadViewerPdf() {
+      try {
+        return await pdfjsLib.getDocument({ url: trackedPdfUrl() }).promise;
+      } catch (err) {
+        if (!PDF_REVISION_FINGERPRINT || !err || err.status !== 409) throw err;
+
+        // The PDF changed after the HTML loaded. Retry with the replacement
+        // fingerprint via the same protected PDF path and gate cookie.
+        var response = await fetch(trackedPdfUrl(), { method: 'HEAD' });
+        var currentRevision = response.headers.get('X-RG-Quote-Revision');
+        if ((!response.ok && response.status !== 409) || !currentRevision || !/^[a-f0-9]{64}$/.test(currentRevision)) throw err;
+        PDF_REVISION_FINGERPRINT = currentRevision;
+        return await pdfjsLib.getDocument({ url: trackedPdfUrl() }).promise;
+      }
+    }
+
     async function initViewer() {
       if (initialized) return;
       initialized = true;
 
       try {
-      pdf = await pdfjsLib.getDocument({ url: PDF_URL }).promise;
-      total = pdf.numPages;
-      updatePageLabel(1);
-      beacon({ event: 'open' }, true);
-      setupFeatureButtons();
-      await renderAllPages();
+        pdf = await loadViewerPdf();
+        total = pdf.numPages;
+        updatePageLabel(1);
+        beacon({ event: 'open' }, true);
+        setupFeatureButtons();
+        await renderAllPages();
       } catch (err) {
         loadingEl.textContent = 'Could not load the quote.';
         console.error(err);

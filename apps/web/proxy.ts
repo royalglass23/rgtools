@@ -23,5 +23,5 @@ export const proxy = auth((req) => {
 })
 
 export const config = {
-  matcher: ['/((?!login|knowledge-response(?:/|$)|api/system-health/ready$|api/ops-dashboard/(?:manifest|events|view|oauth/callback)$|api/auth|api/lead-intake/calculator-submit|api/pricing|api/servicem8/attachment|api/servicem8/job|q/|_next/static|_next/image|(?:favicon-royalglass|servicem8-quote-link)[.]png$|favicon.ico).*)'],
+  matcher: ['/((?!login|knowledge-response(?:/|$)|api/system-health/ready$|api/cron/quote-job-diary$|api/ops-dashboard/(?:manifest|events|view|oauth/callback)$|api/auth|api/lead-intake/calculator-submit|api/pricing|api/servicem8/attachment|api/servicem8/job|q/|_next/static|_next/image|(?:favicon-royalglass|servicem8-quote-link)[.]png$|favicon.ico).*)'],
 }
