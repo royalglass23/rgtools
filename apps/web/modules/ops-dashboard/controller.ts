@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { getOpsConfig } from './config'
+import { getOpsConfig, isQuoteGenerationAllowed } from './config'
 import { OpsAuthError, issueOpsPreview, issueOpsQuoteSession, issueOpsSession, verifyOpsLaunch, verifyOpsPreview, verifyOpsQuoteSession, verifyOpsSession, type OpsQuoteSession } from './auth'
 import type { OpsConfig } from './config'
 import { consumeOpsLaunch, lookupOpsStaffName, resolveOpsActor, type OpsActor } from './store'
@@ -116,11 +116,13 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
   }
   function renderQuoteLink(config: OpsConfig, actor: OpsActor, session: Omit<OpsQuoteSession, 'intent'>,
     state: Awaited<ReturnType<typeof getTrackedQuoteLinkState>>, message?: string, bootstrap = false) {
-    const intent = state.kind === 'live' ? null
-      : state.kind === 'reactivation' ? { kind: 'reactivate' as const, revision: state.revision } : { kind: 'create' as const }
+    const generationAllowed = state.kind === 'missing' && isQuoteGenerationAllowed(session.jobUuid, config.quoteGenerationJobUuid)
+    const intent: OpsQuoteSession['intent'] = state.kind === 'live' ? null
+      : state.kind === 'reactivation' ? { kind: 'reactivate', revision: state.revision }
+        : generationAllowed ? { kind: 'create', generateQuotePdf: true } : { kind: 'create' }
     const token = issueOpsQuoteSession({ ...session, intent }, config, deps.now())
     const context = { ...renderContext(token, actor, config.baseUrl, session.expiresAt, true), quoteLinkBootstrap: bootstrap }
-    const html = deps.render({ view: 'get-quote-link', state, ...(message ? { message } : {}) }, context)
+    const html = deps.render({ view: 'get-quote-link', state, generationAllowed, ...(message ? { message } : {}) }, context)
     return { html, context }
   }
   async function quoteLinkView(config: OpsConfig, token: string, command: 'show-quote-link' | 'create-quote-link' | 'reactivate-quote-link') {
@@ -141,7 +143,10 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
     if (current.kind === 'live') return render(current)
     try {
       const { defaultPreset } = await deps.expirySettings()
-      const result = await deps.createQuoteLink({ jobUuid: session.jobUuid, ownerUserId: actor.id, expiry: defaultPreset, nativeIntent: intent })
+      const generateQuotePdf = intent.kind === 'create' && intent.generateQuotePdf === true
+        && isQuoteGenerationAllowed(session.jobUuid, config.quoteGenerationJobUuid)
+      const result = await deps.createQuoteLink({ jobUuid: session.jobUuid, ownerUserId: actor.id, expiry: defaultPreset, nativeIntent: intent,
+        ...(generateQuotePdf ? { generateQuotePdf: true } : {}) })
       if (result.ok || result.reason === 'quote_exists') {
         return render({ kind: 'live', link: result.link, expiresAt: result.expiresAt,
           jobNumber: current.jobNumber }, result.ok ? 'Tracked link ready.' : undefined)

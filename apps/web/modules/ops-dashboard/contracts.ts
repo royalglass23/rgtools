@@ -80,7 +80,7 @@ export type OpsScreen =
   | { view: 'quote-tracker'; overview: Awaited<ReturnType<typeof getTrackedQuoteOverview>>; navigation: OpsNavigation }
   | { view: 'quote-list'; result: Awaited<ReturnType<typeof listQuotes>>; navigation: OpsNavigation }
   | { view: 'quote-detail'; detail: NonNullable<Awaited<ReturnType<typeof getQuoteDetail>>>; navigation: OpsNavigation }
-  | { view: 'get-quote-link'; state: Awaited<ReturnType<typeof getTrackedQuoteLinkState>>; message?: string }
+  | { view: 'get-quote-link'; state: Awaited<ReturnType<typeof getTrackedQuoteLinkState>>; message?: string; generationAllowed?: boolean }
   | { view: 'work-orders'; latest: StoredPublication | null; navigation: OpsNavigation;
       publicationVersion?: string | null; history?: { events: PublicationSummary[]; hasNext: boolean }; selected?: PublicationEvent | null }
   | { view: 'loss-review'; cases: LossReviewCase[]; source: Board6PublicationMeta | null; navigation: OpsNavigation; publicationVersion?: string | null; editor?: OpsLossDetail }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SQL } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
 
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
   const createServiceM8RequestFromEnv = vi.fn()
   const getJobQuoteMeta = vi.fn()
   const getQuoteAttachmentPdf = vi.fn()
+  const produceQuotePdf = vi.fn()
   const generateShortCode = vi.fn()
   const resolveClient = vi.fn()
 
@@ -63,6 +64,7 @@ const mocks = vi.hoisted(() => {
     generateShortCode,
     getJobQuoteMeta,
     getQuoteAttachmentPdf,
+    produceQuotePdf,
     insertReturningRows,
     insertValues,
     put,
@@ -79,8 +81,8 @@ vi.mock('@/lib/storage', () => ({
 vi.mock('@/lib/servicem8/client', () => ({
   createServiceM8RequestFromEnv: () => mocks.createServiceM8RequestFromEnv(),
   getJobQuoteMeta: (jobUuid: string, request: unknown) => mocks.getJobQuoteMeta(jobUuid, request),
-  getQuoteAttachmentPdf: (jobUuid: string, request: unknown) =>
-    mocks.getQuoteAttachmentPdf(jobUuid, request),
+  getQuoteAttachmentPdf: (...args: unknown[]) => mocks.getQuoteAttachmentPdf(...args),
+  produceQuotePdf: (jobUuid: string) => mocks.produceQuotePdf(jobUuid),
   resolveJobUuid: vi.fn(),
 }))
 vi.mock('@/lib/short-code', () => ({
@@ -91,6 +93,10 @@ vi.mock('@/modules/clients/client-resolver', () => ({
 }))
 
 import { createTrackedQuote, getTrackedQuoteLinkState } from '../create-tracked-quote'
+
+const allowedJobUuid = '41200000-0000-4000-8000-000000000008'
+const pilotOption = 'OPS_DASHBOARD_QUOTE_GENERATION_JOB_UUID'
+const nativeGeneration = { jobUuid: allowedJobUuid, nativeIntent: { kind: 'create' }, generateQuotePdf: true } as const
 
 const currentQuote = {
   id: 'quote-1',
@@ -105,6 +111,7 @@ describe('createTrackedQuote', () => {
   beforeEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+    vi.stubEnv(pilotOption, allowedJobUuid)
     mocks.db.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => callback(mocks.db))
     mocks.selectRows.mockReturnValue([])
     process.env.VIEWER_BASE_URL = 'https://quotes.example'
@@ -120,13 +127,17 @@ describe('createTrackedQuote', () => {
       quoteValue: '1234.50',
       subtotalExGst: 1073.48,
       totalIncGst: 1234.5,
+      savedBilling: { count: 2, totalIncGst: 1234.5 },
     })
     mocks.getQuoteAttachmentPdf.mockResolvedValue({ bytes: new Uint8Array([1, 2, 3]) })
+    mocks.produceQuotePdf.mockResolvedValue(Buffer.from('fictional PDF bytes from ServiceM8'))
     mocks.generateShortCode.mockReturnValue('NEWCODE1')
     mocks.insertReturningRows.mockReturnValue([{ id: 'quote-1', shortCode: 'EXISTING1' }])
     mocks.resolveClient.mockResolvedValue({ clientId: 'client-1', contactId: null, matchedExistingClient: true, linked: true })
     mocks.auditValues.mockResolvedValue(undefined)
   })
+
+  afterEach(() => vi.unstubAllEnvs())
 
   it('returns the existing live Tracked Quote without re-downloading the Quote PDF by default', async () => {
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000)
@@ -198,12 +209,87 @@ describe('createTrackedQuote', () => {
     }))
   })
 
-  it('reports a missing quote PDF without writing or uploading', async () => {
+  it('uses the generated ServiceM8 PDF only for a new native link with saved billing and no Diary PDF', async () => {
     mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null)
 
-    await expect(createTrackedQuote({ jobUuid: 'job-1', nativeIntent: { kind: 'create' } })).resolves.toMatchObject({
+    await expect(createTrackedQuote(nativeGeneration)).resolves.toMatchObject({
+      ok: true, quoteValue: '1234.50',
+    })
+    expect(mocks.produceQuotePdf).toHaveBeenCalledExactlyOnceWith(allowedJobUuid)
+    expect(mocks.put).toHaveBeenCalledWith(expect.any(String), Buffer.from('fictional PDF bytes from ServiceM8'), 'application/pdf')
+  })
+
+  it('generates for saved zero-priced line items and records their zero total', async () => {
+    mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null)
+    const meta = await mocks.getJobQuoteMeta()
+    mocks.getJobQuoteMeta.mockResolvedValueOnce({ ...meta, savedBilling: { count: 1, totalIncGst: 0 } })
+
+    await expect(createTrackedQuote(nativeGeneration)).resolves.toMatchObject({
+      ok: true, quoteValue: '0.00',
+    })
+    expect(mocks.produceQuotePdf).toHaveBeenCalledExactlyOnceWith(allowedJobUuid)
+  })
+
+  it('requires saved billing before native generation or storage', async () => {
+    mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null)
+    mocks.getJobQuoteMeta.mockResolvedValueOnce({ jobNumber: 'Q260001', totalIncGst: 0, savedBilling: { count: 0, totalIncGst: 0 } })
+
+    await expect(createTrackedQuote(nativeGeneration)).resolves.toMatchObject({
+      ok: false, reason: 'no_saved_billing_items', jobNumber: 'Q260001',
+    })
+    expect(mocks.produceQuotePdf).not.toHaveBeenCalled()
+    expect(mocks.db.insert).not.toHaveBeenCalled()
+    expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it('does not generate when the billing or Diary lookup cannot confirm the source state', async () => {
+    mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('Diary unavailable'))
+    mocks.getJobQuoteMeta.mockResolvedValueOnce({ jobNumber: 'Q260001', totalIncGst: 0, savedBilling: null })
+
+    await expect(createTrackedQuote(nativeGeneration)).rejects.toThrow('Could not verify the ServiceM8 job billing items')
+    await expect(createTrackedQuote(nativeGeneration)).rejects.toThrow('Diary unavailable')
+    expect(mocks.produceQuotePdf).not.toHaveBeenCalled()
+    expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it('requires staff to use the Diary when the read credential cannot generate a quote', async () => {
+    mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null)
+    mocks.produceQuotePdf.mockResolvedValueOnce(null)
+
+    await expect(createTrackedQuote(nativeGeneration)).resolves.toMatchObject({
+      ok: false, reason: 'quote_generation_not_permitted', jobNumber: 'Q260001',
+    })
+    expect(mocks.put).not.toHaveBeenCalled()
+    expect(mocks.db.insert).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'invalid', '41200000-0000-4000-8000-000000000009'])(
+    'preserves Diary-only semantics even with an opt-in if the configured job is %s', async (configuredJob) => {
+      vi.stubEnv(pilotOption, configuredJob)
+      mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null)
+      await expect(createTrackedQuote(nativeGeneration)).resolves.toMatchObject({ ok: false, reason: 'no_quote_pdf' })
+      expect(mocks.produceQuotePdf).not.toHaveBeenCalled()
+      await expect(createTrackedQuote(nativeGeneration)).resolves.toMatchObject({ ok: true })
+      expect(mocks.put).toHaveBeenCalledWith(expect.any(String), Buffer.from([1, 2, 3]), 'application/pdf')
+      expect(mocks.produceQuotePdf).not.toHaveBeenCalled()
+    },
+  )
+
+  it('requires the native caller to opt in even on a pilot job', async () => {
+    mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null)
+    await expect(createTrackedQuote({ jobUuid: allowedJobUuid, nativeIntent: { kind: 'create' } })).resolves.toMatchObject({
+      ok: false, reason: 'no_quote_pdf',
+    })
+    expect(mocks.produceQuotePdf).not.toHaveBeenCalled()
+  })
+
+  it('preserves the existing missing-PDF result for the web flow', async () => {
+    mocks.getQuoteAttachmentPdf.mockResolvedValueOnce(null)
+
+    await expect(createTrackedQuote({ jobUuid: 'job-1' })).resolves.toMatchObject({
       ok: false, reason: 'no_quote_pdf', jobNumber: 'Q260001',
     })
+    expect(mocks.produceQuotePdf).not.toHaveBeenCalled()
     expect(mocks.db.insert).not.toHaveBeenCalled()
     expect(mocks.put).not.toHaveBeenCalled()
   })
@@ -246,7 +332,7 @@ describe('createTrackedQuote', () => {
     const result = await createTrackedQuote({ jobUuid: 'job-1', refresh: true })
 
     expect(mocks.getJobQuoteMeta).toHaveBeenCalledWith('job-1', { request: true })
-    expect(mocks.getQuoteAttachmentPdf).toHaveBeenCalledWith('job-1', { request: true })
+    expect(mocks.getQuoteAttachmentPdf).toHaveBeenCalledWith('job-1', { request: true }, false)
     expect(mocks.put).toHaveBeenCalledWith(
       expect.stringMatching(/^quotes\/EXISTING1\/[a-f0-9-]+\.pdf$/),
       Buffer.from(new Uint8Array([1, 2, 3])),

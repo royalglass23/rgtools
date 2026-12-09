@@ -10,11 +10,13 @@ import {
   createServiceM8RequestFromEnv,
   getJobQuoteMeta,
   getQuoteAttachmentPdf,
+  produceQuotePdf,
   resolveJobUuid,
 } from '@/lib/servicem8/client'
 import { generateShortCode } from '@/lib/short-code'
 import { getStorage, getStorageDriver } from '@/lib/storage'
 import { resolveClient } from '@/modules/clients/client-resolver'
+import { isQuoteGenerationAllowed } from '@/modules/ops-dashboard/config'
 
 import { isActiveLink, resolveExpiry, type ExpiryPreset } from './expiry'
 
@@ -28,6 +30,7 @@ export type CreateTrackedQuoteOptions = {
   expiry?: ExpiryPreset | { customDate: string }
   refresh?: boolean
   nativeIntent?: NativeQuoteIntent
+  generateQuotePdf?: boolean
 }
 
 export type CreateTrackedQuoteResult =
@@ -42,7 +45,12 @@ export type CreateTrackedQuoteResult =
       quoteValue: string
       storageDriver: string
     }
-  | { ok: false; reason: 'job_not_found' | 'no_quote_pdf' | 'confirmation_required'; message: string; jobNumber?: string | null }
+  | {
+      ok: false
+      reason: 'job_not_found' | 'no_quote_pdf' | 'confirmation_required' | 'no_saved_billing_items' | 'quote_generation_not_permitted'
+      message: string
+      jobNumber?: string | null
+    }
   | { ok: false; reason: 'quote_exists'; message: string; link: string; expiresAt: Date | null }
 
 export type TrackedQuoteLinkState = (
@@ -165,7 +173,25 @@ export async function createTrackedQuote(
 
         const request = createServiceM8RequestFromEnv()
         const meta = await getJobQuoteMeta(jobUuid, request)
-        const pdf = await getQuoteAttachmentPdf(jobUuid, request)
+        const mayGenerate = intent?.kind === 'create' && opts.generateQuotePdf === true
+          && isQuoteGenerationAllowed(jobUuid, process.env.OPS_DASHBOARD_QUOTE_GENERATION_JOB_UUID)
+        const attachment = await getQuoteAttachmentPdf(jobUuid, request, mayGenerate)
+        let pdf = attachment ? Buffer.from(attachment.bytes) : null
+        let quoteValue = meta.totalIncGst.toFixed(2)
+        if (!pdf && mayGenerate) {
+          if (!meta.savedBilling) throw new Error('Could not verify the ServiceM8 job billing items')
+          if (meta.savedBilling.count === 0) return {
+            ok: false, reason: 'no_saved_billing_items',
+            message: 'Save the billing items on this ServiceM8 job, then try again.', jobNumber: meta.jobNumber,
+          }
+          pdf = await produceQuotePdf(jobUuid)
+          if (!pdf) return {
+            ok: false, reason: 'quote_generation_not_permitted',
+            message: 'ServiceM8 did not allow RGTools to generate this quote. Save a quote PDF to the job diary in ServiceM8, then try again.',
+            jobNumber: meta.jobNumber,
+          }
+          quoteValue = meta.savedBilling.totalIncGst.toFixed(2)
+        }
         if (!pdf) return {
           ok: false, reason: 'no_quote_pdf', message: 'Generate the quote in ServiceM8 first.', jobNumber: meta.jobNumber,
         }
@@ -173,7 +199,6 @@ export async function createTrackedQuote(
         const expiresAt = opts.refresh && !intent && existing?.expiresAt ? existing.expiresAt : resolveExpiry(opts.expiry)
         const storageDriver = getStorageDriver()
         const clientName = meta.clientName ?? 'Quote'
-        const quoteValue = meta.totalIncGst.toFixed(2)
         const linkedClient = meta.companyUuid ? await resolveClient(tx, {
           servicem8CompanyUuid: meta.companyUuid,
           clientName,
@@ -195,7 +220,7 @@ export async function createTrackedQuote(
         const pdfStorageKey = `quotes/${shortCode}/${randomUUID()}.pdf`
         const storage = getStorage()
         pending.upload = { storage, key: pdfStorageKey, superseded: existing?.pdfStorageKey ?? null }
-        await storage.put(pdfStorageKey, Buffer.from(pdf.bytes), 'application/pdf')
+        await storage.put(pdfStorageKey, pdf, 'application/pdf')
 
         const fields = {
           clientId: linkedClient?.clientId ?? null,

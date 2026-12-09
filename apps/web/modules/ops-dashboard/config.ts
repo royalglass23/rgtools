@@ -7,12 +7,17 @@ export interface OpsConfig {
   baseUrl: string
   appId?: string
   quoteLinkEnabled?: boolean
+  quoteGenerationJobUuid?: string
 }
 
 const APPROVED_ORIGINS = new Set([
   'https://www.rgtools.co.nz',
   'https://rgtools-git-dev-royalglass-debugs-projects.vercel.app',
 ])
+
+export function isQuoteGenerationAllowed(jobUuid: string, configuredJobUuid: string | undefined): boolean {
+  return Boolean(configuredJobUuid && UUID.test(configuredJobUuid) && jobUuid.toLowerCase() === configuredJobUuid.toLowerCase())
+}
 
 export function getOpsConfig(env: Record<string, string | undefined> = process.env): OpsConfig | null {
   if (env.OPS_DASHBOARD_ENABLED === undefined || env.OPS_DASHBOARD_ENABLED === 'false') return null
@@ -31,6 +36,8 @@ export function getOpsConfig(env: Record<string, string | undefined> = process.e
   }
   const appId = env.OPS_DASHBOARD_APP_ID
   if (appId !== undefined && (!appId.trim() || appId.length > 256 || /\s/.test(appId))) throw new Error('Invalid RGTools app identifier.')
+  const quoteGenerationJobUuid = env.OPS_DASHBOARD_QUOTE_GENERATION_JOB_UUID
   return { enabled: true, appSecret, accountUuid: accountUuid.toLowerCase(), baseUrl: url.origin,
-    ...(appId ? { appId } : {}), ...(env.OPS_DASHBOARD_QUOTE_LINK_ENABLED === 'true' ? { quoteLinkEnabled: true } : {}) }
+    ...(appId ? { appId } : {}), ...(env.OPS_DASHBOARD_QUOTE_LINK_ENABLED === 'true' ? { quoteLinkEnabled: true } : {}),
+    ...(quoteGenerationJobUuid && UUID.test(quoteGenerationJobUuid) ? { quoteGenerationJobUuid: quoteGenerationJobUuid.toLowerCase() } : {}) }
 }
