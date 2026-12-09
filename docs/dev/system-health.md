@@ -19,10 +19,16 @@ Actual calculator enquiries produce separate timeline evidence for lead save, Se
 
 The in-app dashboard needs its database to read and persist evidence. During a database outage, the existing readiness endpoint can report the failure to a configured external monitor. Production monitor setup is independent of this rollout.
 
+## Independent monitoring
+
+The **Independent monitoring** panel reads current checks and recent failure and recovery events from the independent Cloudflare Worker. The Worker keeps its own history and sends staff alerts even when RGTools or Neon is unavailable. Viewing the panel uses a read-only request.
+
+Configure `SYSTEM_HEALTH_MONITOR_URL` with the Worker origin and store `SYSTEM_HEALTH_MONITOR_TOKEN` as a server-only secret. The status panel flags results as stale after 45 minutes without a completed round. The Worker checks Neon and calculator pricing hourly and runs the other endpoint checks every 15 minutes.
+
 ## Monitoring settings
 
 - Set `SYSTEM_HEALTH_WORK_ORDERS_MAX_AGE_MINUTES` to the agreed maximum age of a successful publication. Without a configured threshold, Work Orders is treated as on demand. Set `SYSTEM_HEALTH_WORK_ORDERS_PAUSED=true` for an intentional pause.
 - To monitor RGTools availability independently of the app, supply `SYSTEM_HEALTH_PROBE_SECRET` through the approved environment secret store. Configure the external checker to send its bearer token to `GET /api/system-health/ready`. Expect an empty 200 on a successful database check and 503 on database failure or timeout. A connection failure covers the portal being unreachable. The endpoint requires its own token and responses are uncached.
-- A successful embedded response is server-side evidence. A failure before RGTools receives a trusted ServiceM8 request, or a failure in the ServiceM8 browser after receipt, still needs end-to-end evidence. No external checker is provisioned by this change.
+- A successful embedded response is server-side evidence. A failure before RGTools receives a trusted ServiceM8 request, or a failure in the ServiceM8 browser after receipt, still needs end-to-end evidence. The independent monitor checks the RGTools website and dependencies. The ServiceM8 launch uses its own System Health evidence.
 
 Structured workflow records use the existing `error_log` and manual issues use the existing `audit_log`. Event writes allow fixed stages and opaque run references. Request bodies, staff and customer IDs, session data, raw errors and stack traces are excluded from the new automatic records. Keep sensitive data out of manual issue summaries.

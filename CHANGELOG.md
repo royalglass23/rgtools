@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the live RG-419 monitor checks and independent failure and recovery history in the admin System Health dashboard.
+
 - Add RG-418 Cost Calculator stage and delivery evidence and read-only Cloudflare and Neon checks to System Health.
 
 - Add RG-417 System Health to Admin. Track Work Orders publication and the RGTools and ServiceM8 Quote Tracker paths separately, with a failure and recovery timeline, manual issues, and a token-protected readiness endpoint.

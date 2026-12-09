@@ -4,18 +4,76 @@ import { requireSystemHealthAdmin } from '@/modules/system-health/access'
 import { checkHealthDependencies, recordHealthIssue, resolveHealthIssue } from '@/modules/system-health/actions'
 import { dependencyChecksAvailable } from '@/modules/system-health/dependency-checks'
 import { readIssues } from '@/modules/system-health/issues'
+import { readIndependentMonitor, type IndependentMonitor } from '@/modules/system-health/independent-monitor'
 import { getSystemHealth } from '@/modules/system-health/queries'
 import { isRunId, isWorkflow, WORKFLOWS } from '@/modules/system-health/workflows'
 
 const path = '/admin/system-health'
 const headings = 'px-3 py-2 text-left font-semibold'
 const cell = 'px-3 py-2 align-top'
+const reachabilityChecks = new Set(['rgtools', 'calculator', 'viewer', 'tracker'])
 const timeFormat = new Intl.DateTimeFormat('en-NZ', {
   dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Pacific/Auckland',
 })
 
 function Time({ value }: { value?: Date }) {
   return value ? <time dateTime={value.toISOString()}>{timeFormat.format(value)}</time> : '—'
+}
+
+function IndependentMonitoring({ monitor }: { monitor: IndependentMonitor }) {
+  return (
+    <DataPanel title="Independent monitoring">
+      {!('checks' in monitor) ? (
+        <FeedbackState tone={monitor.state === 'unconfigured' ? 'empty' : 'error'}>
+          {monitor.state === 'unconfigured' ? 'The external monitor is not connected to RGTools yet.'
+            : monitor.state === 'misconfigured' ? 'The external monitor connection is misconfigured.'
+            : 'The external monitor could not be reached.'}
+        </FeedbackState>
+      ) : <>
+        {monitor.state === 'waiting' ? <p className="text-sm">Waiting for the first scheduled check.</p>
+          : <p className="mb-3 text-sm">Last completed check <Time value={monitor.lastCompletedAt ? new Date(monitor.lastCompletedAt) : undefined} />
+            {monitor.state === 'stale' && <span> · Monitoring evidence is stale.</span>}
+          </p>}
+        {monitor.notificationIssue && <FeedbackState tone="error">The monitor reports a staff alert delivery problem.</FeedbackState>}
+        {monitor.checks.length > 0 && <TableShell label="Independent checks">
+          <table className="w-full text-sm">
+            <thead><tr>
+              <th scope="col" className={headings}>Check</th>
+              <th scope="col" className={headings}>Status</th>
+              <th scope="col" className={headings}>Stage</th>
+              <th scope="col" className={headings}>Last success</th>
+              <th scope="col" className={headings}>First failed check</th>
+              <th scope="col" className={headings}>Recovered</th>
+            </tr></thead>
+            <tbody className="divide-y divide-gray-200">
+              {monitor.checks.map((check) => {
+                const reachable = reachabilityChecks.has(check.id)
+                return <tr key={check.id}>
+                  <th scope="row" className={`${cell} text-left`}>{check.label}</th>
+                  <td className={cell}>
+                    <StatusBadge tone={monitor.state === 'stale' ? 'warning'
+                      : check.status === 'failing' ? 'critical' : check.status === 'healthy' ? (reachable ? 'info' : 'positive') : 'muted'}>
+                      {monitor.state === 'stale' ? 'Stale' : check.status === 'healthy' ? (reachable ? 'Reachable' : 'Healthy')
+                        : check.status === 'failing' ? 'Failing' : 'Unverified'}
+                    </StatusBadge>
+                  </td>
+                  <td className={cell}>{check.stage}</td>
+                  <td className={cell}><Time value={check.lastSuccessAt ? new Date(check.lastSuccessAt) : undefined} /></td>
+                  <td className={cell}><Time value={check.incidentSince ? new Date(check.incidentSince) : undefined} /></td>
+                  <td className={cell}><Time value={check.recoveredAt ? new Date(check.recoveredAt) : undefined} /></td>
+                </tr>
+              })}
+            </tbody>
+          </table>
+        </TableShell>}
+        {monitor.recentEvents.length > 0 && <ul className="mt-4 divide-y divide-gray-200 text-sm" aria-label="Recent monitoring incidents">
+          {monitor.recentEvents.map((event) => <li key={`${event.id}.${event.kind}.${event.at}`} className="flex flex-wrap justify-between gap-2 py-2">
+            <span>{event.kind === 'failed' ? 'Failed' : 'Recovered'} · {event.stage}</span><Time value={new Date(event.at)} />
+          </li>)}
+        </ul>}
+      </>}
+    </DataPanel>
+  )
 }
 
 type HealthCheck = Awaited<ReturnType<typeof getSystemHealth>>['checks'][number]
@@ -63,10 +121,13 @@ export default async function SystemHealthPage({ searchParams }: {
   const params = await searchParams
   const workflow = isWorkflow(params.workflow) ? params.workflow : undefined
   const runId = isRunId(params.run) ? params.run.toLowerCase() : undefined
-  const [health, issues] = await Promise.all([
-    getSystemHealth({ workflow, runId }),
-    readIssues(),
-  ]).catch(() => [null, null] as const)
+  const [[health, issues], independentMonitor] = await Promise.all([
+    Promise.all([
+      getSystemHealth({ workflow, runId }),
+      readIssues(),
+    ]).catch(() => [null, null] as const),
+    readIndependentMonitor(),
+  ])
   const deployment = process.env.VERCEL_GIT_COMMIT_SHA
   const connection = (check: HealthCheck) => check.workflow === 'cloudflare' || check.workflow === 'neon'
 
@@ -201,6 +262,7 @@ export default async function SystemHealthPage({ searchParams }: {
           </dl>
         </DataPanel>
       </>}
+      <IndependentMonitoring monitor={independentMonitor} />
     </div>
   )
 }
