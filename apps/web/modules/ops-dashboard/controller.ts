@@ -20,6 +20,7 @@ import { parseQuoteListFilters } from '@/modules/quote-tracker/list-filters'
 import { quoteSearchParams } from './quote-navigation'
 import { recordWorkflowEvent } from '@/modules/system-health/events'
 import { createTrackedQuote, getTrackedQuoteLinkState } from '@/modules/quote-tracker/create-tracked-quote'
+import { isProposalPilotJob } from '@/modules/quote-tracker/proposal-pilot'
 import { getExpirySettings } from '@/modules/quote-tracker/settings-query'
 
 const MAX_FORM_BYTES = 2 * 1024 * 1024
@@ -116,13 +117,15 @@ export function createOpsHandlers(overrides: Partial<OpsDependencies> = {}) {
   }
   function renderQuoteLink(config: OpsConfig, actor: OpsActor, session: Omit<OpsQuoteSession, 'intent'>,
     state: Awaited<ReturnType<typeof getTrackedQuoteLinkState>>, message?: string, bootstrap = false) {
-    const generationAllowed = state.kind === 'missing' && isQuoteGenerationAllowed(session.jobUuid, config.quoteGenerationJobUuid)
-    const intent: OpsQuoteSession['intent'] = state.kind === 'live' ? null
+    const proposalPilot = state.kind === 'missing' && isProposalPilotJob(session.jobUuid)
+    const generationAllowed = state.kind === 'missing' && !proposalPilot && isQuoteGenerationAllowed(session.jobUuid, config.quoteGenerationJobUuid)
+    const intent: OpsQuoteSession['intent'] = state.kind === 'live' || state.kind === 'blocked' ? null
       : state.kind === 'reactivation' ? { kind: 'reactivate', revision: state.revision }
-        : generationAllowed ? { kind: 'create', generateQuotePdf: true } : { kind: 'create' }
+        : proposalPilot ? { kind: 'create', generateProposal: true }
+          : generationAllowed ? { kind: 'create', generateQuotePdf: true } : { kind: 'create' }
     const token = issueOpsQuoteSession({ ...session, intent }, config, deps.now())
     const context = { ...renderContext(token, actor, config.baseUrl, session.expiresAt, true), quoteLinkBootstrap: bootstrap }
-    const html = deps.render({ view: 'get-quote-link', state, generationAllowed, ...(message ? { message } : {}) }, context)
+    const html = deps.render({ view: 'get-quote-link', state, generationAllowed, ...(proposalPilot ? { proposalPilot } : {}), ...(message ? { message } : {}) }, context)
     return { html, context }
   }
   async function quoteLinkView(config: OpsConfig, token: string, command: 'show-quote-link' | 'create-quote-link' | 'reactivate-quote-link') {

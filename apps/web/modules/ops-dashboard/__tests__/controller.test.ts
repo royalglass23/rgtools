@@ -200,6 +200,28 @@ describe('Get quote link on a signed ServiceM8 job', () => {
     expect(createQuoteLink.mock.lastCall?.[0]).not.toHaveProperty('generateQuotePdf')
   })
 
+  it('uses the existing signed submit route for a distinct internal proposal intent', async () => {
+    const { handlers, createQuoteLink } = setup({
+      config: () => ({ ...config, quoteLinkEnabled: true, quoteGenerationJobUuid: row.jobUuid }),
+    })
+    vi.stubEnv('RGTOOLS_PROPOSAL_PILOT_JOB_UUID', row.jobUuid)
+    try {
+      const html = await launchModal(handlers)
+      expect(html).toContain('Create the protected R260208 proposal review link')
+      expect(createQuoteLink).not.toHaveBeenCalled()
+      createQuoteLink.mockResolvedValueOnce({ ok: true, quoteId: actor.id, link, expiresAt, shortCode: 'fictional',
+        clientName: 'Royal Glass internal proposal', jobAddress: null, quoteValue: '11226.30', storageDriver: 'local' })
+      const response = await handlers.view(formRequest(modalForm(html, 'create-quote-link')))
+      expect(response.status).toBe(200)
+      expect(await response.text()).toContain(link)
+      expect(createQuoteLink).toHaveBeenCalledExactlyOnceWith({
+        jobUuid: row.jobUuid, ownerUserId: actor.id, expiry: '30d', nativeIntent: { kind: 'create', generateProposal: true },
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('renders actionable missing-PDF and retry screens without leaking source errors', async () => {
     const { handlers, quoteLinkState, createQuoteLink } = setup()
     const submit = modalForm(await launchModal(handlers), 'create-quote-link')

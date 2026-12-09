@@ -19,8 +19,12 @@ import { resolveClient } from '@/modules/clients/client-resolver'
 import { isQuoteGenerationAllowed } from '@/modules/ops-dashboard/config'
 
 import { isActiveLink, resolveExpiry, type ExpiryPreset } from './expiry'
+import {
+  isProposalPilotCode, isProposalPilotJob, isProposalStorageKey, matchesProposalPilotArtifact, proposalPilotStorageKey,
+  PROPOSAL_PILOT_CODE_PREFIX, PROPOSAL_PILOT_JOB_NUMBER, PROPOSAL_PILOT_SOURCE_KEY, PROPOSAL_PILOT_TOTAL,
+} from './proposal-pilot'
 
-type NativeQuoteIntent = { kind: 'create' } | { kind: 'reactivate'; revision: string }
+type NativeQuoteIntent = { kind: 'create'; generateProposal?: true } | { kind: 'reactivate'; revision: string }
 
 export type CreateTrackedQuoteOptions = {
   jobUuid?: string
@@ -47,16 +51,17 @@ export type CreateTrackedQuoteResult =
     }
   | {
       ok: false
-      reason: 'job_not_found' | 'no_quote_pdf' | 'confirmation_required' | 'no_saved_billing_items' | 'quote_generation_not_permitted'
+      reason: 'job_not_found' | 'no_quote_pdf' | 'confirmation_required' | 'no_saved_billing_items' | 'quote_generation_not_permitted' | 'proposal_pilot_blocked'
       message: string
       jobNumber?: string | null
     }
   | { ok: false; reason: 'quote_exists'; message: string; link: string; expiresAt: Date | null }
 
 export type TrackedQuoteLinkState = (
-  | { kind: 'live'; link: string; expiresAt: Date | null }
+  | { kind: 'live'; link: string; expiresAt: Date | null; warning?: string }
   | { kind: 'reactivation'; revision: string }
   | { kind: 'missing' }
+  | { kind: 'blocked'; message: string }
 ) & { jobNumber?: string | null }
 
 function isShortCodeCollision(err: unknown): boolean {
@@ -103,7 +108,7 @@ async function findExistingQuote(jobUuid: string, database: Pick<typeof db, 'sel
       workOrderId: quotes.workOrderId,
     })
     .from(quotes)
-    .where(eq(quotes.servicem8Uuid, jobUuid))
+    .where(isProposalPilotJob(jobUuid) ? sql`lower(${quotes.servicem8Uuid}) = ${jobUuid.toLowerCase()}` : eq(quotes.servicem8Uuid, jobUuid))
     .limit(1)
 
   const [existing] = await (lock ? query.for('update') : query)
@@ -120,8 +125,22 @@ function linkState(existing: Awaited<ReturnType<typeof findExistingQuote>>): Tra
   return { kind: 'reactivation', revision, jobNumber }
 }
 
+const existingLinkMessage = 'This job already has a tracked link. The proposal pilot cannot replace or reactivate it.'
+
 export async function getTrackedQuoteLinkState(jobUuid: string): Promise<TrackedQuoteLinkState> {
-  return linkState(await findExistingQuote(jobUuid))
+  const existing = await findExistingQuote(jobUuid)
+  const state = linkState(existing)
+  if (existing) {
+    const internalCode = isProposalStorageKey(existing.pdfStorageKey) ||
+      (existing.workOrderId === PROPOSAL_PILOT_JOB_NUMBER && isProposalPilotCode(existing.shortCode))
+    if (state.kind !== 'live' && (isProposalPilotJob(jobUuid) || internalCode)) {
+      return { kind: 'blocked', message: existingLinkMessage, jobNumber: state.jobNumber }
+    }
+    if (state.kind === 'live' && isProposalPilotJob(jobUuid) && !internalCode) {
+      return { ...state, warning: existingLinkMessage }
+    }
+  }
+  return state
 }
 
 async function deleteUnusedPdf(storage: ReturnType<typeof getStorage>, key: string) {
@@ -135,9 +154,16 @@ async function deleteUnusedPdf(storage: ReturnType<typeof getStorage>, key: stri
 export async function createTrackedQuote(
   opts: CreateTrackedQuoteOptions,
 ): Promise<CreateTrackedQuoteResult> {
-  const jobUuid = await resolveJobUuidFromOptions(opts)
-  if (!jobUuid) {
+  const resolvedUuid = await resolveJobUuidFromOptions(opts)
+  if (!resolvedUuid) {
     return { ok: false, reason: 'job_not_found', message: 'No matching ServiceM8 job found.' }
+  }
+
+  const targetPilot = isProposalPilotJob(resolvedUuid)
+  const jobUuid = targetPilot ? resolvedUuid.toLowerCase() : resolvedUuid
+  const proposalIntent = opts.nativeIntent?.kind === 'create' && opts.nativeIntent.generateProposal === true
+  if (proposalIntent && !targetPilot) {
+    return { ok: false, reason: 'proposal_pilot_blocked', message: 'The internal proposal pilot is disabled for this job.' }
   }
 
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -151,6 +177,23 @@ export async function createTrackedQuote(
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext('quote-tracker'), hashtext(${jobUuid}))`)
         const existing = await findExistingQuote(jobUuid, tx, true)
         const state = linkState(existing)
+        const pilot = targetPilot && proposalIntent && Boolean(opts.ownerUserId)
+        const isExistingProposal = isProposalStorageKey(existing?.pdfStorageKey ?? null)
+        if (targetPilot || isExistingProposal ||
+            (existing?.workOrderId === PROPOSAL_PILOT_JOB_NUMBER && isProposalPilotCode(existing.shortCode))) {
+          if (existing && (!isExistingProposal || state.kind !== 'live')) {
+            return { ok: false, reason: 'proposal_pilot_blocked', message: existingLinkMessage, jobNumber: state.jobNumber }
+          }
+          if (existing && state.kind === 'live') {
+            return { ok: false, reason: 'quote_exists', message: 'An internal proposal link already exists for this job.', link: state.link, expiresAt: state.expiresAt }
+          }
+          if (!pilot) {
+            return {
+              ok: false, reason: 'proposal_pilot_blocked',
+              message: 'Open Get quote link from the authorised ServiceM8 job to create this internal proposal.',
+            }
+          }
+        }
         if ((!opts.refresh || opts.nativeIntent) && state.kind === 'live') {
           return {
             ok: false,
@@ -173,11 +216,18 @@ export async function createTrackedQuote(
 
         const request = createServiceM8RequestFromEnv()
         const meta = await getJobQuoteMeta(jobUuid, request)
-        const mayGenerate = intent?.kind === 'create' && opts.generateQuotePdf === true
+        if (pilot && (meta.jobUuid.toLowerCase() !== jobUuid.toLowerCase() || meta.jobNumber !== PROPOSAL_PILOT_JOB_NUMBER ||
+            !meta.savedBilling || meta.savedBilling.count !== 1 || meta.savedBilling.totalIncGst.toFixed(2) !== PROPOSAL_PILOT_TOTAL)) {
+          return {
+            ok: false, reason: 'proposal_pilot_blocked',
+            message: 'The job or saved quote total does not match the approved internal proposal.', jobNumber: meta.jobNumber,
+          }
+        }
+        const mayGenerate = !pilot && intent?.kind === 'create' && opts.generateQuotePdf === true
           && isQuoteGenerationAllowed(jobUuid, process.env.OPS_DASHBOARD_QUOTE_GENERATION_JOB_UUID)
-        const attachment = await getQuoteAttachmentPdf(jobUuid, request, mayGenerate)
+        const attachment = pilot ? null : await getQuoteAttachmentPdf(jobUuid, request, mayGenerate)
         let pdf: Buffer | null = attachment ? Buffer.from(attachment.bytes) : null
-        let quoteValue = meta.totalIncGst.toFixed(2)
+        let quoteValue = pilot ? PROPOSAL_PILOT_TOTAL : meta.totalIncGst.toFixed(2)
         if (!pdf && mayGenerate) {
           if (!meta.savedBilling) throw new Error('Could not verify the ServiceM8 job billing items')
           if (meta.savedBilling.count === 0) return {
@@ -192,14 +242,15 @@ export async function createTrackedQuote(
           }
           quoteValue = meta.savedBilling.totalIncGst.toFixed(2)
         }
-        if (!pdf) return {
+        if (!pilot && !pdf) return {
           ok: false, reason: 'no_quote_pdf', message: 'Generate the quote in ServiceM8 first.', jobNumber: meta.jobNumber,
         }
 
-        const expiresAt = opts.refresh && !intent && existing?.expiresAt ? existing.expiresAt : resolveExpiry(opts.expiry)
+        const expiresAt = pilot ? resolveExpiry('1d')
+          : opts.refresh && !intent && existing?.expiresAt ? existing.expiresAt : resolveExpiry(opts.expiry)
         const storageDriver = getStorageDriver()
-        const clientName = meta.clientName ?? 'Quote'
-        const linkedClient = meta.companyUuid ? await resolveClient(tx, {
+        const clientName = pilot ? 'Royal Glass internal proposal' : meta.clientName ?? 'Quote'
+        const linkedClient = !pilot && meta.companyUuid ? await resolveClient(tx, {
           servicem8CompanyUuid: meta.companyUuid,
           clientName,
           companyName: meta.clientName,
@@ -216,26 +267,34 @@ export async function createTrackedQuote(
           },
         }) : null
 
-        const shortCode = existing?.shortCode ?? generateShortCode(8)
-        const pdfStorageKey = `quotes/${shortCode}/${randomUUID()}.pdf`
+        const shortCode = existing?.shortCode ?? (pilot ? PROPOSAL_PILOT_CODE_PREFIX + generateShortCode(8) : generateShortCode(8))
+        const pdfStorageKey = pilot ? proposalPilotStorageKey(shortCode) : `quotes/${shortCode}/${randomUUID()}.pdf`
         const storage = getStorage()
+        const artifact = pilot ? await storage.get(PROPOSAL_PILOT_SOURCE_KEY) : pdf
+        if (!artifact || (pilot && !matchesProposalPilotArtifact(artifact))) {
+          return {
+            ok: false, reason: 'proposal_pilot_blocked',
+            message: 'The approved internal proposal is unavailable. No link was created.', jobNumber: meta.jobNumber,
+          }
+        }
         pending.upload = { storage, key: pdfStorageKey, superseded: existing?.pdfStorageKey ?? null }
-        await storage.put(pdfStorageKey, pdf, 'application/pdf')
+        await storage.put(pdfStorageKey, artifact, pilot ? 'text/html; charset=utf-8' : 'application/pdf')
 
         const fields = {
           clientId: linkedClient?.clientId ?? null,
-          servicem8CompanyUuid: meta.companyUuid ?? null,
+          servicem8CompanyUuid: pilot ? null : meta.companyUuid ?? null,
           shortCode,
           clientName,
-          companyName: meta.clientName,
-          jobDescription: meta.jobDescription,
-          jobAddress: meta.jobAddress,
+          companyName: pilot ? null : meta.clientName,
+          jobDescription: pilot ? null : meta.jobDescription,
+          jobAddress: pilot ? null : meta.jobAddress,
           quoteValue,
           pdfStorageKey,
           expiresAt,
           ownerUserId: opts.ownerUserId ?? null,
           workOrderId: meta.jobNumber ?? null,
           updatedAt: new Date(),
+          ...(pilot ? { highIntentNotifiedAt: new Date() } : {}),
         }
         const [row] = await tx.insert(quotes).values({
           ...fields,
@@ -248,7 +307,7 @@ export async function createTrackedQuote(
         const quoteId = row.id
         const finalShortCode = row.shortCode ?? shortCode
 
-        await resetNotificationState(quoteId, tx)
+        if (!pilot) await resetNotificationState(quoteId, tx)
         await logAudit({
           actorId: opts.ownerUserId ?? null,
           entityType: 'quote',
@@ -265,7 +324,7 @@ export async function createTrackedQuote(
           link: viewerLink(finalShortCode),
           expiresAt,
           clientName,
-          jobAddress: meta.jobAddress ?? null,
+          jobAddress: pilot ? null : meta.jobAddress ?? null,
           quoteValue,
           storageDriver,
         }
