@@ -70,7 +70,7 @@ describe.skipIf(!process.env.RG421_TEST_DATABASE_URL)('scheduled quote diary del
       }
       const [activeRevision] = await db.select().from(quoteDiaryRevisions).where(eq(quoteDiaryRevisions.quoteId, activeId))
       await db.insert(quoteEngagement).values({ quoteId: activeId, forwardingSuspected: true })
-      const events: Pick<typeof quoteEvents.$inferInsert, 'quoteId' | 'eventType' | 'createdAt' | 'scrollDepth' | 'durationMs' | 'pageNumber'>[] = [
+      const events: (Pick<typeof quoteEvents.$inferInsert, 'quoteId' | 'eventType' | 'scrollDepth' | 'durationMs' | 'pageNumber'> & { createdAt: Date })[] = [
         { quoteId: activeId, eventType: 'open', createdAt: at(1_000) },
         { quoteId: activeId, eventType: 'page_view', createdAt: at(2_000), pageNumber: 1, durationMs: 12_000 },
         { quoteId: activeId, eventType: 'scroll', createdAt: at(3_000), scrollDepth: 40 },
