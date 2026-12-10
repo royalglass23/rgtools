@@ -241,7 +241,8 @@ const worker = {
     if (!env.QUOTE_JOB_DIARY_CRON_SECRET) return
     const response = await fetch('https://www.rgtools.co.nz/api/cron/quote-job-diary', {
       headers: { authorization: `Bearer ${env.QUOTE_JOB_DIARY_CRON_SECRET}` },
-      redirect: 'error',
+      // Workers require manual redirects here to keep the credential on this origin.
+      redirect: 'manual',
       signal: AbortSignal.timeout(65_000),
     })
     if (!response.ok) throw new Error(`Quote Job Diary sync returned HTTP ${response.status}.`)
