@@ -1,13 +1,17 @@
 import Link from 'next/link'
 import { DataPanel, FeedbackState, PageHeader, PrecisionButton, StatusBadge, TableShell, precisionControlClassName } from '@/components/precision-ui/PrecisionUI'
 import { requireSystemHealthAdmin } from '@/modules/system-health/access'
-import { checkHealthDependencies, recordHealthIssue, resolveHealthIssue } from '@/modules/system-health/actions'
+import { checkSystemsNow, checkHealthDependencies, recordHealthIssue, resolveHealthIssue } from '@/modules/system-health/actions'
 import { dependencyChecksAvailable } from '@/modules/system-health/dependency-checks'
 import { readIssues } from '@/modules/system-health/issues'
-import { readIndependentMonitor } from '@/modules/system-health/independent-monitor'
+import { CHECK_LABELS, readIndependentMonitor } from '@/modules/system-health/independent-monitor'
 import { getSystemHealth } from '@/modules/system-health/queries'
 import { isRunId, isWorkflow, WORKFLOWS } from '@/modules/system-health/workflows'
 import { HealthDashboard, HealthTime as Time } from './health-dashboard'
+
+import { readManualChecks } from '@/modules/system-health/manual-checks'
+import { INDEPENDENT_CHECK_IDS } from '@/modules/system-health/independent-checks'
+import { CheckButton } from '@/modules/system-health/CheckButton'
 
 const path = '/admin/system-health'
 const headings = 'px-3 py-2 text-left font-semibold'
@@ -25,14 +29,40 @@ export default async function SystemHealthPage({ searchParams }: {
     readIssues().catch(() => null),
     readIndependentMonitor(),
   ])
+  const manualChecks = await readManualChecks().catch(() => null)
   const deployment = process.env.VERCEL_GIT_COMMIT_SHA
 
   return (
     <div className="space-y-5">
       <PageHeader title="System Health" description="Check active failures, system status, and recent recoveries. Times are shown in New Zealand time."
         actions={dependencyChecksAvailable() && (
-          <form action={checkHealthDependencies}><PrecisionButton type="submit">Check dependencies</PrecisionButton></form>
+          <div className="flex flex-wrap items-center gap-2">
+            <form action={checkSystemsNow}><CheckButton all /></form>
+            <form action={checkHealthDependencies}><PrecisionButton type="submit">Check dependencies</PrecisionButton></form>
+            <span className="group relative inline-flex">
+              <button type="button" aria-label="About dependency checks" aria-describedby="dependency-check-info" className="rounded-full border px-2 text-sm">i</button>
+              <span id="dependency-check-info" role="tooltip" className="invisible absolute right-0 top-full z-10 w-72 rounded border bg-white p-3 text-sm shadow group-hover:visible group-focus-within:visible">
+                Checks the calculator page and pricing, quote viewer, tracker endpoint, R2 storage and Neon connection. It does not test complete staff workflows or email delivery.
+              </span>
+            </span>
+          </div>
         )} />
+      <div id="system-checks"><DataPanel title="System checks">
+        {params.check === 'unavailable' && <FeedbackState tone="error">The check result could not be saved. Try again.</FeedbackState>}
+        {!manualChecks && <FeedbackState tone="error">Saved check results are unavailable.</FeedbackState>}
+        <p className="mb-3 text-sm">Checks passed confirms the available dependency probes passed. Staff workflows still need real usage to verify. Last checked below records this assessment; workflow evidence timestamps remain separate.</p>
+        <TableShell label="On-demand system checks"><table className="w-full text-sm">
+          <thead><tr><th className={headings}>System</th><th className={headings}>Result</th><th className={headings}>Last checked</th><th className={headings}>Action</th></tr></thead>
+          <tbody>{[...Object.entries(WORKFLOWS), ...INDEPENDENT_CHECK_IDS.map((id) => [`independent:${id}`, { label: CHECK_LABELS[id] }] as const)].map(([id, system]) => {
+            const check = manualChecks?.find((item) => item.workflow === id)
+            return <tr key={id}><th className={`${cell} text-left`}>{system.label}</th>
+              <td className={cell}><StatusBadge tone={check?.result === 'Checks passed' ? 'positive' : check?.result === 'Failing' ? 'critical' : check?.result === 'Needs real workflow test' ? 'warning' : 'muted'}>{check?.result ?? 'Not checked yet'}</StatusBadge>{check?.detail && <div className="text-xs text-gray-600">{check.detail}</div>}</td>
+              <td className={cell}><Time value={check?.checkedAt} /></td>
+              <td className={cell}>{dependencyChecksAvailable() ? <form action={checkSystemsNow}><input type="hidden" name="system" value={id} /><CheckButton /></form> : 'Available in production'}</td>
+            </tr>
+          })}</tbody>
+        </table></TableShell>
+      </DataPanel></div>
       <HealthDashboard health={health} monitor={independentMonitor} expanded={params.system} />
 
       {health && !issues && <FeedbackState tone="error">Reported issues are unavailable. Refresh to try again.</FeedbackState>}

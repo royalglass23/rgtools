@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { requireSystemHealthAdmin } from './access'
 import { readIssueDetails, recordIssue, resolveIssue } from './issues'
+import { isManualTarget, runManualChecks } from './manual-checks'
 import { isRunId } from './workflows'
 import { dependencyChecksAvailable, runDependencyChecks } from './dependency-checks'
 
@@ -42,4 +43,18 @@ export async function resolveHealthIssue(form: FormData) {
   await resolveIssue(admin, id)
   revalidatePath(path)
   redirect(`${path}#reported-issues`)
+}
+
+export async function checkSystemsNow(form: FormData) {
+  const actor = await requireSystemHealthAdmin()
+  if (!dependencyChecksAvailable()) redirect(path)
+  const selected = form.get('system')
+  if (selected && !isManualTarget(selected)) redirect(path)
+  try {
+    await runManualChecks(actor, isManualTarget(selected) ? selected : undefined)
+  } catch {
+    redirect(`${path}?check=unavailable#system-checks`)
+  }
+  revalidatePath(path)
+  redirect(`${path}#system-checks`)
 }

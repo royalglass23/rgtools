@@ -47,3 +47,6 @@
 - Reuse Quote tracking at /dashboard/quotes and preserve legacy overview URLs and query parameters.
 - Add all-staff Work Orders product planning, audited manual readiness fields, stale-save protection and GET-only ServiceM8 reconciliation.
 - Add migration 0072 for product dashboard state/revision, a read-only legacy import preview, and isolated database/browser acceptance coverage.
+
+### System Health manual checks
+- Added all-system and per-system checks with saved results and assessment timestamps, plus accessible dependency-check help.

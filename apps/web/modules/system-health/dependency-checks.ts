@@ -1,3 +1,4 @@
+import type { Workflow } from './workflows'
 import { randomUUID } from 'node:crypto'
 import { getStorage, getStorageDriver } from '@/lib/storage'
 import { R2ConfigurationError, R2QuoteStorage } from '@/lib/storage/r2'
@@ -93,7 +94,7 @@ export function quoteStorageUsesR2() {
 
 const defaults = { fetch, pricing: readPublishedPricing, storage: checkStorage, database: checkDatabase, write: recordWorkflowEvent }
 
-export async function runDependencyChecks(deps = defaults) {
+export async function runDependencyChecks(deps = defaults, selected?: Workflow, results?: Array<{ workflow: Workflow; passed: boolean | null }>) {
   const runId = randomUUID()
   const record = async (
     workflow: 'cost-calculator' | 'cloudflare' | 'neon',
@@ -101,6 +102,7 @@ export async function runDependencyChecks(deps = defaults) {
     check: (signal: AbortSignal) => Promise<boolean | null>,
     failureStage: (error: unknown) => string = () => stage,
   ) => {
+    if (selected && selected !== workflow) return
     let evidence
     let reportedStage = stage
     try {
@@ -109,6 +111,7 @@ export async function runDependencyChecks(deps = defaults) {
       evidence = false
       reportedStage = failureStage(error)
     }
+    results?.push({ workflow, passed: evidence })
     if (evidence !== null) {
       await deps.write({ workflow, stage: reportedStage, outcome: evidence ? 'succeeded' : 'failed', runId })
     }
