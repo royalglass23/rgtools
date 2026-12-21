@@ -269,3 +269,5 @@ current installation or product manual.
 ## Changelog
 
 See [docs/CHANGELOG.md](docs/CHANGELOG.md) for release history and unreleased documentation notes.
+
+System Health supports on-demand checks for all monitored systems or individual systems; see [System Health checks](docs/how-to/system-health.md).

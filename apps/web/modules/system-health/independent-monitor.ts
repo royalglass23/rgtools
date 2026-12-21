@@ -1,4 +1,4 @@
-const CHECK_LABELS = {
+export const CHECK_LABELS = {
   rgtools: 'RGTools website',
   'servicem8-launch': 'Add-on launch preflight',
   readiness: 'RGTools readiness',

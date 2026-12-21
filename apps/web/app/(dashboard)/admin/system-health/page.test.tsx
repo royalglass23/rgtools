@@ -6,9 +6,11 @@ import { buildTimeline } from '@/modules/system-health/health'
 import { operations } from '@/modules/system-health/workflows'
 import SystemHealthPage from './page'
 
+vi.mock('@/modules/system-health/manual-checks', () => ({ readManualChecks: vi.fn().mockResolvedValue([]) }))
 vi.mock('@/modules/system-health/access', () => ({ requireSystemHealthAdmin: vi.fn() }))
 vi.mock('@/modules/system-health/actions', () => ({
   checkHealthDependencies: vi.fn(),
+  checkSystemsNow: vi.fn(),
   recordHealthIssue: vi.fn(),
   resolveHealthIssue: vi.fn(),
 }))
