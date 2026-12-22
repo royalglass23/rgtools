@@ -11,7 +11,7 @@
     "wrangler": "^3.0.0",
     "@cloudflare/workers-types": "^4.0.0",
     "typescript": "^5.0.0",
-    "vitest": "^1.0.0"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.9.0"
