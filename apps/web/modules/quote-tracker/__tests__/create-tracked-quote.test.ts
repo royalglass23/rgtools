@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
   const insertReturningRows = vi.fn<() => unknown[]>()
   const auditValues = vi.fn()
   const put = vi.fn()
+  const get = vi.fn()
   const deleteObject = vi.fn()
   const createServiceM8RequestFromEnv = vi.fn()
   const getJobQuoteMeta = vi.fn()
@@ -68,6 +69,7 @@ const mocks = vi.hoisted(() => {
     insertReturningRows,
     insertValues,
     put,
+    get,
     resolveClient,
     selectRows,
   }
@@ -75,7 +77,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('@/lib/db', () => ({ db: mocks.db }))
 vi.mock('@/lib/storage', () => ({
-  getStorage: () => ({ put: mocks.put, delete: mocks.deleteObject }),
+  getStorage: () => ({ put: mocks.put, get: mocks.get, delete: mocks.deleteObject }),
   getStorageDriver: () => 'memory',
 }))
 vi.mock('@/lib/servicem8/client', () => ({
@@ -93,6 +95,7 @@ vi.mock('@/modules/clients/client-resolver', () => ({
 }))
 
 import { createTrackedQuote, getTrackedQuoteLinkState } from '../create-tracked-quote'
+import * as pilotArtifact from '../proposal-pilot'
 
 const allowedJobUuid = '41200000-0000-4000-8000-000000000008'
 const pilotOption = 'OPS_DASHBOARD_QUOTE_GENERATION_JOB_UUID'
@@ -423,5 +426,93 @@ describe('createTrackedQuote', () => {
         clientName: 'Acme Ltd',
       }),
     )
+  })
+})
+
+describe('native R260208 proposal pilot', () => {
+  const proposalJobUuid = '26020800-0000-4000-8000-000000000008'
+  const draft = Buffer.from('<!doctype html><title>Internal fixture</title>')
+  const native = { jobUuid: proposalJobUuid, ownerUserId: 'staff-1', nativeIntent: { kind: 'create', generateProposal: true } } as const
+  const approvedMeta = {
+    jobUuid: proposalJobUuid, jobNumber: 'R260208', clientName: 'Do not copy', companyUuid: 'private-client',
+    jobDescription: 'Do not copy', jobAddress: 'Do not copy',
+    totalIncGst: 11226.30, savedBilling: { count: 1, totalIncGst: 11226.30 },
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('RGTOOLS_PROPOSAL_PILOT_JOB_UUID', proposalJobUuid)
+    mocks.db.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => callback(mocks.db))
+    mocks.selectRows.mockReturnValue([])
+    mocks.generateShortCode.mockReturnValue('NEWCODE1')
+    mocks.insertReturningRows.mockReturnValue([{ id: 'quote-1', shortCode: 'P208NEWCODE1' }])
+    mocks.getJobQuoteMeta.mockResolvedValue(approvedMeta)
+    mocks.get.mockResolvedValue(draft)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('uses native creation with the same branded tracker envelope and only the approved HTML bytes', async () => {
+    vi.spyOn(pilotArtifact, 'matchesProposalPilotArtifact').mockReturnValue(true)
+    const result = await createTrackedQuote(native)
+    expect(result).toMatchObject({ ok: true, shortCode: 'P208NEWCODE1', clientName: 'Royal Glass internal proposal', jobAddress: null, quoteValue: '11226.30' })
+    expect(mocks.get).toHaveBeenCalledExactlyOnceWith(pilotArtifact.PROPOSAL_PILOT_SOURCE_KEY)
+    expect(mocks.put).toHaveBeenCalledExactlyOnceWith(pilotArtifact.proposalPilotStorageKey('P208NEWCODE1'), draft, 'text/html; charset=utf-8')
+    expect(mocks.insertValues).toHaveBeenCalledWith(expect.objectContaining({
+      clientName: 'Royal Glass internal proposal', jobDescription: null, jobAddress: null,
+      servicem8CompanyUuid: null, companyName: null, highIntentNotifiedAt: expect.any(Date),
+    }))
+    expect(mocks.getQuoteAttachmentPdf).not.toHaveBeenCalled()
+    expect(mocks.produceQuotePdf).not.toHaveBeenCalled()
+    expect(mocks.resolveClient).not.toHaveBeenCalled()
+  })
+
+  it('does not expose a link, send a PDF or persist a quote if the artifact is missing or invalid', async () => {
+    mocks.get.mockResolvedValueOnce(null)
+    for (const attempt of [1, 2]) {
+      await expect(createTrackedQuote(native)).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    }
+    expect(mocks.getQuoteAttachmentPdf).not.toHaveBeenCalled()
+    expect(mocks.db.insert).not.toHaveBeenCalled()
+    expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it('keeps an existing live legacy link copyable and declines replacing it with HTML', async () => {
+    const existing = { ...currentQuote, workOrderId: 'R260208', expiresAt: new Date(Date.now() + 3600000) }
+    mocks.selectRows.mockReturnValue([existing])
+    await expect(getTrackedQuoteLinkState(proposalJobUuid)).resolves.toMatchObject({ kind: 'live', link: expect.stringContaining('/q/EXISTING1') })
+    await expect(createTrackedQuote(native)).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    expect(mocks.get).not.toHaveBeenCalled()
+    expect(mocks.put).not.toHaveBeenCalled()
+    expect(mocks.deleteObject).not.toHaveBeenCalled()
+  })
+
+  it('does not reactivate an expired PDF or run an unsigned or actorless proposal creation', async () => {
+    mocks.selectRows.mockReturnValueOnce([{ ...currentQuote, workOrderId: 'R260208', expiresAt: new Date(0) }])
+    await expect(getTrackedQuoteLinkState(proposalJobUuid)).resolves.toMatchObject({ kind: 'blocked' })
+    await expect(createTrackedQuote({ jobUuid: proposalJobUuid, refresh: true })).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    await expect(createTrackedQuote({ ...native, ownerUserId: null })).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    expect(mocks.getJobQuoteMeta).not.toHaveBeenCalled()
+  })
+
+  it('blocks stale PDF intents, disabled proposal intents and archival without a pointer', async () => {
+    await expect(createTrackedQuote({ ...native, nativeIntent: { kind: 'create' } })).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    vi.stubEnv('RGTOOLS_PROPOSAL_PILOT_JOB_UUID', '')
+    await expect(createTrackedQuote(native)).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    mocks.selectRows.mockReturnValue([{ ...currentQuote, shortCode: 'P208NEWCODE1', workOrderId: 'R260208', pdfStorageKey: null, archivedAt: new Date() }])
+    await expect(createTrackedQuote({ jobUuid: proposalJobUuid, refresh: true })).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it('rejects a source UUID, job number or billing mismatch before reading storage', async () => {
+    mocks.getJobQuoteMeta.mockResolvedValueOnce({ ...approvedMeta, jobUuid: '00000000-0000-0000-0000-000000000001' })
+      .mockResolvedValueOnce({ ...approvedMeta, jobNumber: 'R260999' })
+      .mockResolvedValueOnce({ ...approvedMeta, savedBilling: { count: 1, totalIncGst: 12 } })
+    for (const attempt of [1, 2, 3]) {
+      await expect(createTrackedQuote(native)).resolves.toMatchObject({ ok: false, reason: 'proposal_pilot_blocked' })
+    }
+    expect(mocks.get).not.toHaveBeenCalled()
+    expect(mocks.put).not.toHaveBeenCalled()
   })
 })

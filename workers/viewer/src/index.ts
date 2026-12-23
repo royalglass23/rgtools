@@ -1,16 +1,16 @@
 import { neon } from '@neondatabase/serverless'
 import { renderPrivacyNotice } from './privacy-notice'
+import { isProposalKey, serveProposal, type ProposalEnvironment } from './proposal-pilot'
 
-export interface Env {
-  DATABASE_URL: string
-  QUOTES_BUCKET: R2Bucket
+export interface Env extends ProposalEnvironment {
   TRACKER_URL?: string
-  GATE_HMAC_SECRET: string
 }
 
 type QuoteRow = {
   id: string
   token: string
+  servicem8_uuid: string
+  work_order_id: string | null
   pdf_storage_key: string | null
   expires_at: string | Date | null
   archived_at: string | Date | null
@@ -174,7 +174,7 @@ async function loadQuote(code: string, env: Env): Promise<QuoteState> {
   const sql = neon(env.DATABASE_URL)
   const rows = await sql`
     SELECT
-      id, token, pdf_storage_key, expires_at, archived_at, email_gate_enabled,
+      id, token, servicem8_uuid, work_order_id, pdf_storage_key, expires_at, archived_at, email_gate_enabled,
       EXISTS (
         SELECT 1 FROM quote_recipients WHERE quote_recipients.quote_id = quotes.id
       ) AS email_gate_has_recipients,
@@ -241,6 +241,7 @@ async function handleGate(code: string, request: Request, env: Env): Promise<Res
     WHERE quotes.short_code = ${code}
       AND quotes.token = ${token}::uuid
       AND quotes.email_gate_enabled = true
+      AND COALESCE(quotes.pdf_storage_key, '') !~* '/proposal(/|$)|[.]html?$'
       AND quotes.archived_at IS NULL
       AND (quotes.expires_at IS NULL OR quotes.expires_at >= NOW())
   `
@@ -282,6 +283,7 @@ async function handlePdf(code: string, request: Request, env: Env, method: strin
   for (let attempt = 0; attempt < 2; attempt++) {
     if (state.status === 'missing' || state.status === 'archived') return emptyResponse(404)
     if (state.status === 'expired') return jsonResponse({ error: 'expired' }, 410)
+    if (isProposalKey(state.quote.pdf_storage_key)) return emptyResponse(404)
 
     if (state.quote.email_gate_enabled && state.quote.email_gate_has_recipients) {
       if (!env.GATE_HMAC_SECRET) return emptyResponse(403)
@@ -310,13 +312,16 @@ async function handlePdf(code: string, request: Request, env: Env, method: strin
   return emptyResponse(404)
 }
 
-async function handleViewer(code: string, env: Env, method: string): Promise<Response> {
+async function handleViewer(code: string, request: Request, env: Env): Promise<Response> {
+  const { method } = request
   const state = await loadQuote(code, env)
 
   if (state.status === 'missing' || state.status === 'archived') return emptyResponse(404)
   if (state.status === 'expired') {
     return method === 'HEAD' ? emptyResponse(410, expiredHeaders()) : htmlResponse(expiredHtml(), 410)
   }
+
+  if (isProposalKey(state.quote.pdf_storage_key)) return serveProposal(request, code, state.quote, env, 'view')
 
   const title = state.quote.client_name ?? state.quote.job_description ?? 'Quote'
   if (method === 'HEAD') return emptyResponse(200, htmlHeaders())
@@ -866,9 +871,17 @@ const worker = {
 
     const pdfMatch = url.pathname.match(/^\/q\/([A-Za-z0-9]{4,16})\/pdf$/)
     const gateMatch = url.pathname.match(/^\/q\/([A-Za-z0-9]{4,16})\/gate$/)
+    const proposalMatch = url.pathname.match(/^\/q\/([A-Za-z0-9]{4,16})\/proposal-(unlock|event)$/)
     const viewerMatch = url.pathname.match(/^\/q\/([A-Za-z0-9]{4,16})$/)
 
     try {
+      if (proposalMatch) {
+        const [, code, route] = proposalMatch
+        const state = await loadQuote(code, env)
+        if (state.status === 'expired') return emptyResponse(410)
+        if (state.status !== 'ok' || !isProposalKey(state.quote.pdf_storage_key)) return emptyResponse(404)
+        return await serveProposal(request, code, state.quote, env, route === 'unlock' ? 'unlock' : 'event')
+      }
       if (gateMatch) {
         if (request.method !== 'POST') return new Response(null, { status: 405 })
         return await handleGate(gateMatch[1], request, env)
@@ -879,7 +892,7 @@ const worker = {
       }
       if (viewerMatch) {
         if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 })
-        return await handleViewer(viewerMatch[1], env, request.method)
+        return await handleViewer(viewerMatch[1], request, env)
       }
     } catch (error) {
       console.error(JSON.stringify({
